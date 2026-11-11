@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace zxf\Modules\Support;
 
 use Illuminate\Console\Command;
-use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Routing\Router;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -1013,24 +1011,15 @@ class ModuleAutoDiscovery
 
         $this->cache['commands'] = $foundCommands;
 
-        // 注册命令到 Artisan（通过 Kernel，而非 Application）
-        try {
-            $kernel = $this->app->make(Kernel::class);
-            foreach ($foundCommands as $commandClass) {
-                try {
-                    $kernel->registerCommand($this->app->make($commandClass));
-                } catch (\Throwable $e) {
-                    $this->log("Command registration failed: {$e->getMessage()}");
-                }
-            }
-        } catch (\Throwable) {
-            // 降级方案：通过 Artisan facade
-            try {
-                Artisan::addCommands($foundCommands);
-            } catch (\Throwable $e) {
-                $this->log("Command registration failed: {$e->getMessage()}");
-            }
-        }
+        // 只收集命令类，实际注册由 ModulesServiceProvider::registerModuleCommands()
+        // 通过 ServiceProvider::commands() 的 Artisan::starting 回调完成。
+        //
+        // 切勿在这里调用 Kernel::registerCommand()：它内部是 getArtisan()->add()，
+        // 会在 boot 阶段提前构造并缓存 Illuminate\Console\Application。此后
+        // Kernel::bootstrap() 的 loadDeferredProviders() 才加载 DeferrableProvider
+        // （如 laravel/tinker），其 commands() 追加的 starting 回调对已构造的
+        // Artisan 永远不再执行，命令静默消失（php artisan tinker 报未定义）。
+        // 同理 HTTP 请求也不应构造 Artisan 实例。
     }
 
     // ========================================================================
