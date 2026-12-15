@@ -317,9 +317,15 @@ return [
     |
     | 控制模块路由的前缀、命名和行为。
     |
-    | prefix: 是否自动为模块路由添加 URL 前缀
-    |   - true:  Blog/PostsController@index → GET /blog/posts
-    |   - false: Blog/PostsController@index → GET /posts
+    | prefix: 是否自动为模块路由添加 URL 前缀（仅作用于 api / admin 等非 web 路由文件）
+    |   - true:  Modules/Blog/Routes/api.php  → 自动补 api/blog 前缀
+    |   - false: 不自动补前缀，由路由文件自身 prefix(...) 决定
+    |
+    | 注意：web.php 路由文件**始终不自动携带模块前缀**（即使 prefix=true），
+    | 其 URL 路径完全由文件自身的 Route::prefix(...) 声明决定：
+    |   - 首页 Route::get('/') → GET /
+    |   - Route::prefix('docs') → GET /docs/...
+    | 避免出现 /home、/docs/docs 这类被自动叠加的异常前缀。
     |
     | name_prefix: 是否自动为模块路由名称添加前缀
     |   - true:  route('posts.index') → route('blog.posts.index')

@@ -709,9 +709,15 @@ class ModuleAutoDiscovery
                 $router = app('router');
 
                 // 模块级路由前缀（config('modules.routes.prefix')）：
-                // 仅当路由文件自身没有写 prefix(...) 时才自动补，避免 /blog/blog 双重前缀。
+                //  - web：**始终不自动加模块前缀**。web.php 的 URL 路径（如 `/`、`docs`）
+                //    由文件自身的 prefix 声明决定；若外层再套模块名，首页 `/` 会变成
+                //    `/home`、`docs` 会变成 `/docs/docs`（yoc 项目实际踩过的坑）。
+                //  - api / admin 等：文件未自行声明 prefix(...) 时自动补模块前缀。
+                //  - 任何类型：文件自身已写 prefix(...) 时一律让位，避免双重前缀。
                 $routePrefix = '';
-                if ((bool) config('modules.routes.prefix', true) && ! $this->routeFileDeclaresPrefix($file)) {
+                if ($filename !== 'web'
+                    && (bool) config('modules.routes.prefix', true)
+                    && ! $this->routeFileDeclaresPrefix($file)) {
                     $routePrefix = $this->resolveRoutePrefix($filename);
                 }
 
@@ -791,8 +797,10 @@ class ModuleAutoDiscovery
     /**
      * 计算路由文件对应的模块级 URI 前缀
      *
-     * 规则（与生成的 route stub 保持一致）：
-     *  - web：{lower}（如 blog）
+     * 规则：
+     *  - web：返回空串 —— web.php 路由**不自动携带模块前缀**，
+     *    其 URL 由文件自身的 `Route::prefix(...)` 声明决定（首页 `/`、`docs` 等）。
+     *    否则首页 `/` 会被拼成 `/home`、`docs` 被拼成 `/docs/docs`。
      *  - api：api/{lower}
      *  - 其他类型（admin 等）：{type}/{lower}
      */
@@ -801,7 +809,7 @@ class ModuleAutoDiscovery
         $lower = $this->module->getLowerName();
 
         return match ($filename) {
-            'web' => $lower,
+            'web' => '',
             'api' => 'api/'.$lower,
             default => $filename.'/'.$lower,
         };
@@ -818,7 +826,18 @@ class ModuleAutoDiscovery
         try {
             $content = @file_get_contents($file);
 
-            return is_string($content) && preg_match('/->\s*prefix\s*\(/', $content) === 1;
+            if (! is_string($content)) {
+                return false;
+            }
+
+            // 路由文件自行声明前缀的三种常见写法：
+            // 1. 链式 `->prefix('blog')`（route stub 生成写法）
+            // 2. 门面 `Route::prefix('blog')` / `Route::name(...)->prefix(...)`
+            // 3. 分组数组 `'prefix' => ...`（Route::group(['prefix' => ...], ...)）
+            // 任一命中都视为「文件已自行管理前缀」，自动前缀必须让位，避免双重前缀。
+            return preg_match('/->\s*prefix\s*\(/', $content) === 1
+                || preg_match('/Route::prefix\s*\(/', $content) === 1
+                || preg_match('/[\'"]prefix[\'"]\s*=>/', $content) === 1;
         } catch (\Throwable) {
             return false;
         }
