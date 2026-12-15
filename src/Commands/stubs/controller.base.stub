@@ -17,8 +17,9 @@ use zxf\Modules\Controller\BaseController;
  *                  例如：$this->gate::authorize('create', User::class);
  *                       $this->gate::forUser(auth('web')->user())->authorize('create', User::class);
  * 4、可以直接使用请求对象 $this->request、$this->request->input('name') 等Request方法;
- * 5、Laravel 13+ 支持在控制器上使用 #[Middleware('web')] 等 PHP 属性声明中间件，
- *    配合属性路由（#[Get]/#[Post]）可完全脱离 Routes/ 文件（见 controller.attributes.stub）。
+ * 5、Laravel 13+ 支持在控制器上使用 #[Middleware('web')] / #[Authorize(...)] 等控制器属性
+ *    声明中间件与授权（见 controller.attributes.stub）；路由仍在 Routes/*.php 中用
+ *    Route::get() 等标准方式声明（Laravel 13 未内置 #[Get]/#[Post] 方法级路由属性）。
  */
 abstract class {{NAME}}BaseController extends BaseController
 {

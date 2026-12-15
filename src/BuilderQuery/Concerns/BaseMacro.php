@@ -95,7 +95,18 @@ abstract class BaseMacro
         $targets = [EloquentBuilder::class, QueryBuilder::class];
 
         foreach ($targets as $class) {
-            if (! self::hasNativeMethod($class, $name)) {
+            // 是否「与框架原生同名」需同时看两个构建器：
+            //   - 本侧自带同名真实方法（Query\Builder 的 useIndex 等）；
+            //   - 本侧是 Eloquent\Builder，但「另一侧」（Query\Builder）已有同名原生方法
+            //     —— Eloquent\Builder 通过 __call 转发到 Query\Builder，用户写
+            //     Model::query()->useIndex(...) 实际语义应是原生方法；
+            //     若在此刻注册本包同名宏，就变成「Model 走本包 3 参宏、DB 走原生 1 参方法」
+            //     的同名两套语义分裂。
+            $shadowed = self::hasNativeMethod($class, $name)
+                || ($class === EloquentBuilder::class
+                    && self::queryNativeShadowBlocksEloquent($name));
+
+            if (! $shadowed) {
                 $class::macro($name, $closure);
 
                 continue;
@@ -104,11 +115,41 @@ abstract class BaseMacro
             self::recordNativeConflict($class, $name);
 
             // 原生方法优先：不在这一侧注册同名宏。
-            // 若调用方本意是本包的能力，提供的别名就是它们的出口。
+            // 若调用方本意是本包的能力，提供的别名就是它们的出口（双构建器一致可用）。
             if ($alias !== null && $alias !== '' && ! self::hasNativeMethod($class, $alias)) {
                 $class::macro($alias, $closure);
             }
         }
+    }
+
+    /**
+     * 该方法名是否属于「在 Query\Builder 有原生方法、且不允许在 Eloquent 侧
+     * 重新定义同名宏」的白名单。
+     *
+     * 为什么不是「所有 Query 原生同名」都算：
+     *  - `whereFullText()` 在 Laravel 13 的 Query\Builder 已有原生方法，但 Eloquent 侧
+     *    仍允许本包宏（兼容旧版本的字符串模式签名与「非法模式」校验），
+     *    由宏内部参数兼容处理；因此这里不把它视为遮蔽。
+     *  - `useIndex()/forceIndex()/ignoreIndex()/straightJoin()` 四个方法的原生语义
+     *    与本包宏完全不同（参数个数与用途都不同），若 Eloquent 侧仍注册本包同名宏，
+     *    就会出现 Model 与 DB 两侧语义分裂，因此必须视为遮蔽、统一走别名。
+     *
+     * @var array<int, string>
+     */
+    private const ELOQUENT_SHADOW_BY_QUERY_NATIVE = [
+        'useIndex',
+        'forceIndex',
+        'ignoreIndex',
+        'straightJoin',
+    ];
+
+    /**
+     * 判断「Query\Builder 的原生同名方法」是否应阻止 Eloquent 侧注册同名宏。
+     */
+    private static function queryNativeShadowBlocksEloquent(string $name): bool
+    {
+        return in_array($name, self::ELOQUENT_SHADOW_BY_QUERY_NATIVE, true)
+            && self::hasNativeMethod(QueryBuilder::class, $name);
     }
 
     /**

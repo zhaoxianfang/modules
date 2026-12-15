@@ -162,6 +162,15 @@ class SeedCommand extends Command
      */
     protected function runSpecificSeeder($module, string $className): int
     {
+        // --class 只允许单个合法标识符：含 \ / .. 等字符会拼出非法类名或路径,
+        // 既可能是用户误用，也可能被用来探测 / 构造意外的类名。
+        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $className) !== 1) {
+            $this->error("数据填充器类名 [{$this->esc($className)}] 格式不合法");
+            $this->line('提示：--class 只能是单个类名（如 PostSeeder），不要带命名空间或路径');
+
+            return Command::FAILURE;
+        }
+
         // 拼接完整类名：Modules\Blog\Database\Seeders\PostSeeder
         $fullClass = $module->getClassNamespace().'\\Database\\Seeders\\'.$className;
 

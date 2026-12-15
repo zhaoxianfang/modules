@@ -129,6 +129,7 @@ class ModuleAutoDiscovery
         'aliases' => [],
         'commands' => [],
         'events' => [],
+        'listeners' => [],
         'repositories' => [],
         'observers' => [],
         'policies' => [],
@@ -370,7 +371,7 @@ class ModuleAutoDiscovery
         }
 
         try {
-            $files = $this->snapshotFiles($dir);
+            $files = SafeFilesystem::files($dir);
         } catch (\Throwable) {
             return [];
         }
@@ -414,6 +415,7 @@ class ModuleAutoDiscovery
 
         $this->registerObservers();
         $this->registerPolicies();
+        $this->registerListeners();
     }
 
     // ========================================================================
@@ -705,13 +707,18 @@ class ModuleAutoDiscovery
             try {
                 $middleware = $middlewareGroups[$filename] ?? [];
                 $router = app('router');
-                $routeGroup = $router;
 
-                if (! empty($middleware)) {
-                    $routeGroup = $routeGroup->middleware($middleware);
+                // 模块级路由前缀（config('modules.routes.prefix')）：
+                // 仅当路由文件自身没有写 prefix(...) 时才自动补，避免 /blog/blog 双重前缀。
+                $routePrefix = '';
+                if ((bool) config('modules.routes.prefix', true) && ! $this->routeFileDeclaresPrefix($file)) {
+                    $routePrefix = $this->resolveRoutePrefix($filename);
                 }
 
-                $routeGroup->group(function () use ($file) {
+                $routeGroup = $router->group(array_filter([
+                    'prefix' => $routePrefix,
+                    'middleware' => $middleware,
+                ], static fn ($value): bool => $value !== '' && $value !== []), function () use ($file) {
                     require $file;
                 });
 
@@ -781,13 +788,49 @@ class ModuleAutoDiscovery
         }
     }
 
+    /**
+     * 计算路由文件对应的模块级 URI 前缀
+     *
+     * 规则（与生成的 route stub 保持一致）：
+     *  - web：{lower}（如 blog）
+     *  - api：api/{lower}
+     *  - 其他类型（admin 等）：{type}/{lower}
+     */
+    protected function resolveRoutePrefix(string $filename): string
+    {
+        $lower = $this->module->getLowerName();
+
+        return match ($filename) {
+            'web' => $lower,
+            'api' => 'api/'.$lower,
+            default => $filename.'/'.$lower,
+        };
+    }
+
+    /**
+     * 判断路由文件是否已自行声明 prefix(...)
+     *
+     * 生成的 route stub 会写 `->prefix('blog')`；此时自动前缀必须让位，
+     * 否则同一前缀会被叠加两次。
+     */
+    protected function routeFileDeclaresPrefix(string $file): bool
+    {
+        try {
+            $content = @file_get_contents($file);
+
+            return is_string($content) && preg_match('/->\s*prefix\s*\(/', $content) === 1;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     // ========================================================================
     //  视图
     // ========================================================================
 
     protected function scanViews(): void
     {
-        if (! $this->shouldDiscover('views')) {
+        if (! $this->shouldDiscover('views') || ! (bool) config('modules.views.enabled', true)) {
             return;
         }
 
@@ -885,15 +928,23 @@ class ModuleAutoDiscovery
 
     protected function scanTranslations(): void
     {
-        if (! $this->shouldDiscover('translations')) {
+        if (! $this->shouldDiscover('translations') || ! (bool) config('modules.translations.enabled', true)) {
             return;
         }
 
-        $possiblePaths = [
+        // 配置优先级：modules.translations.path > 模块 getLangPath() > 历史兼容目录
+        // （早期版本只认 getLangPath()，导致配置了 translations.path 却「discovery 能发现、
+        //   trans() 却找不到」的不一致，这里统一让两者走同一条路径来源）
+        $configured = ModuleContext::getConfig('modules.translations.path');
+        $possiblePaths = is_string($configured) && $configured !== ''
+            ? [$this->module->getPath($configured)]
+            : [];
+
+        $possiblePaths = array_merge($possiblePaths, [
             $this->module->getLangPath(),
             $this->module->getPath('Lang'),
             $this->module->getPath('resources/lang'),
-        ];
+        ]);
 
         $langPath = $this->findFirstExistingPath($possiblePaths);
 
@@ -1032,6 +1083,7 @@ class ModuleAutoDiscovery
             return;
         }
 
+        // 事件类：仅用于发现清单/统计（事件本身无需注册）
         $eventsPath = $this->module->getPath('Events');
 
         $this->scanPhpFiles($eventsPath, function (\SplFileInfo $file) {
@@ -1043,6 +1095,112 @@ class ModuleAutoDiscovery
                 $this->cache["event.{$className}"] = $eventClass;
             }
         }, 'Event discovery');
+
+        // 监听器：按 Laravel 约定自动注册（Event::listen），使 discovery.events 真正生效。
+        // 约定：Listeners/{Event}Listener.php，或通过属性/LISTEN 常量显式声明；
+        // 约定类名自动推断事件（{Module}\Events\{Event}），推断失败则跳过。
+        $this->scanListeners();
+    }
+
+    /**
+     * 扫描监听器目录并登记到已发现清单
+     */
+    protected function scanListeners(): void
+    {
+        if (! $this->shouldDiscover('events')) {
+            return;
+        }
+
+        $listenersPath = $this->module->getPath('Listeners');
+
+        $this->scanPhpFiles($listenersPath, function (\SplFileInfo $file) {
+            $className = $file->getBasename('.php');
+            $listenerClass = $this->module->getClassNamespace().'\\Listeners\\'.$className;
+
+            if (! class_exists($listenerClass)) {
+                return;
+            }
+
+            $events = $this->resolveListenerEvents($listenerClass);
+
+            if ($events === []) {
+                return;
+            }
+
+            foreach ($events as $eventClass) {
+                $this->discovered['listeners'][] = [
+                    'event' => $eventClass,
+                    'listener' => $listenerClass,
+                ];
+                $this->cache["listener.{$className}"] = $listenerClass;
+            }
+        }, 'Listener discovery');
+    }
+
+    /**
+     * 解析监听器所监听的事件类
+     *
+     * 优先级：
+     *  1. 监听器上的 `LISTEN` 常量（数组或字符串，支持单个监听器监听多个事件）
+     *  2. 监听器 handle() 方法第一个参数的类类型（Laravel 标准做法）
+     *
+     * @return array<int, string>
+     */
+    protected function resolveListenerEvents(string $listenerClass): array
+    {
+        if (defined($listenerClass.'::LISTEN')) {
+            $listen = constant($listenerClass.'::LISTEN');
+            $listen = is_array($listen) ? $listen : [$listen];
+
+            return array_values(array_filter($listen, 'is_string'));
+        }
+
+        try {
+            $reflection = new \ReflectionClass($listenerClass);
+            $handle = $reflection->getMethod('handle');
+            $parameters = $handle->getParameters();
+            $first = $parameters[0] ?? null;
+            $type = $first?->getType();
+
+            if ($type instanceof \ReflectionNamedType && ! $type->isBuiltin()) {
+                return [$type->getName()];
+            }
+        } catch (\Throwable) {
+            // 监听器没有 handle() 或签名特殊：跳过
+        }
+
+        return [];
+    }
+
+    /**
+     * 注册已发现的事件监听器（Laravel 原生 Event::listen）
+     */
+    protected function registerListeners(): void
+    {
+        $listeners = $this->discovered['listeners'] ?? [];
+
+        if (! is_array($listeners) || $listeners === []) {
+            return;
+        }
+
+        try {
+            $events = app('events');
+        } catch (\Throwable) {
+            return;
+        }
+
+        foreach ($listeners as $item) {
+            if (! is_array($item) || empty($item['event']) || empty($item['listener'])) {
+                continue;
+            }
+
+            try {
+                $events->listen($item['event'], $item['listener']);
+                $this->log("Registered listener: {$item['listener']} -> {$item['event']}");
+            } catch (\Throwable $e) {
+                $this->log("Listener registration error: {$e->getMessage()}");
+            }
+        }
     }
 
     // ========================================================================
@@ -1437,7 +1595,7 @@ class ModuleAutoDiscovery
         $this->cache = [];
         $this->discovered = [
             'providers' => [], 'aliases' => [], 'commands' => [], 'events' => [],
-            'repositories' => [], 'observers' => [], 'policies' => [], 'configs' => [],
+            'listeners' => [], 'repositories' => [], 'observers' => [], 'policies' => [], 'configs' => [],
             'routes' => [], 'view_path' => null, 'migration_path' => null, 'translation_path' => null,
         ];
     }
@@ -1484,6 +1642,7 @@ class ModuleAutoDiscovery
             'translations' => $this->discovered['translation_path'] !== null,
             'commands' => count($this->discovered['commands']),
             'events' => count($this->discovered['events']),
+            'listeners' => count($this->discovered['listeners'] ?? []),
             'observers' => count($this->discovered['observers']),
             'policies' => count($this->discovered['policies']),
             'repositories' => count($this->discovered['repositories']),

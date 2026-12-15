@@ -82,6 +82,17 @@ class Module implements ModuleInterface
     protected bool $initialized = false;
 
     /**
+     * 构造函数是否显式传入过元数据（用于区分「默认值」与「用户显式设置」）
+     *
+     * 早期实现用「值是否等于默认值」判断（如 version !== '1.0.0'），
+     * 当用户显式传入 priority=1000 或 version=1.0.0 时会被配置文件覆盖，
+     * 造成「构造参数据被静默吞掉」的隐性缺陷。改为按「是否传了这个键」判定。
+     *
+     * @var array<string, bool>
+     */
+    protected array $explicitOptions = [];
+
+    /**
      * 创建新模块实例
      *
      * @param  string  $name  模块名称 (StudlyCase)
@@ -99,6 +110,9 @@ class Module implements ModuleInterface
         $this->path = rtrim($path, '/\\');
         $this->namespace = $namespace;
 
+        // 记录「构造函数显式传入」的键，供 loadModuleConfigData() 决定是否让配置文件覆盖
+        $this->explicitOptions = array_fill_keys(array_keys($options), true);
+
         // 从选项初始化属性（可由配置文件覆盖）
         $this->priority = (int) ($options['priority'] ?? $this->priority);
         $this->description = (string) ($options['description'] ?? $this->description);
@@ -110,6 +124,17 @@ class Module implements ModuleInterface
         if (array_key_exists('enabled', $options)) {
             $this->enabled = (bool) $options['enabled'];
         }
+    }
+
+    /**
+     * PHP 8.4+ 的「非对称可见性 + 派生属性」不可用时的兼容写法：
+     * 对外暴露只读元数据时统一经 getter，禁止外部直接写 protected 属性。
+     */
+    public function __clone()
+    {
+        // 克隆后丢弃初始化标记，保证新实例重新加载配置文件
+        $this->initialized = false;
+        $this->configCache = [];
     }
 
     /**
@@ -154,16 +179,29 @@ class Module implements ModuleInterface
 
         $this->moduleConfigData = $config;
 
-        // 从配置文件提取元数据（构造函数传入的值优先作为默认值）
-        // 仅当构造函数未显式设置时才从配置文件取值
-        $this->description = $this->description ?: ((string) ($config['description'] ?? ''));
-        $this->version = $this->version !== '1.0.0' ? $this->version : ((string) ($config['version'] ?? '1.0.0'));
-        $this->author = $this->author ?: ((string) ($config['author'] ?? ''));
-        $this->priority = $this->priority !== 1000 ? $this->priority : ((int) ($config['priority'] ?? 1000));
-        $this->aliases = $this->aliases ?: ((array) ($config['aliases'] ?? []));
+        // 从配置文件提取元数据：仅当构造函数「没有显式传入」该键时，才允许配置文件补位。
+        // 早期用「值是否等于默认值」判定，会让显式传入 priority=1000 等值被静默覆盖。
+        if (! isset($this->explicitOptions['description']) && ($config['description'] ?? null) !== null) {
+            $this->description = (string) $config['description'];
+        }
 
-        // enabled 状态：配置文件优先（构造函数传入的 options 优先级最高，
-        // 因为构造函数会将 null 转为 bool false）
+        if (! isset($this->explicitOptions['version']) && ($config['version'] ?? null) !== null) {
+            $this->version = (string) $config['version'];
+        }
+
+        if (! isset($this->explicitOptions['author']) && ($config['author'] ?? null) !== null) {
+            $this->author = (string) $config['author'];
+        }
+
+        if (! isset($this->explicitOptions['priority']) && isset($config['priority'])) {
+            $this->priority = (int) $config['priority'];
+        }
+
+        if (! isset($this->explicitOptions['aliases']) && is_array($config['aliases'] ?? null)) {
+            $this->aliases = $config['aliases'];
+        }
+
+        // enabled 状态：构造函数显式传入优先（最低优先）；否则读取配置文件；都没有则默认启用
         if ($this->enabled === null && array_key_exists('enabled', $config)) {
             $this->enabled = (bool) $config['enabled'];
         }
@@ -337,6 +375,7 @@ class Module implements ModuleInterface
 
     public function isEnabled(): bool
     {
+        // 构造函数显式传入的 enabled 优先（配置文件的 enabled 已在 initialize() 阶段合并）
         if ($this->enabled !== null) {
             return $this->enabled;
         }
@@ -346,16 +385,8 @@ class Module implements ModuleInterface
             $this->initialize();
         }
 
-        $config = $this->moduleConfigData ?? [];
-
-        // 配置文件显式禁用
-        if (array_key_exists('enabled', $config) && $config['enabled'] === false) {
-            $this->enabled = false;
-
-            return false;
-        }
-
-        // 默认启用
+        // initialize() 已把配置文件里的 enabled 写进 $this->enabled；
+        // 仍未确定时按「默认启用」处理（缺省即启用，与 Laravel 模块惯例一致）
         $this->enabled = true;
 
         return true;
@@ -364,6 +395,21 @@ class Module implements ModuleInterface
     public function setEnabled(bool $enabled): void
     {
         $this->enabled = $enabled;
+
+        // 同步失效仓库的启用/禁用集合缓存：allEnabled()/allDisabled() 结果是惰性缓存的，
+        // 不及时失效会导致「刚 setEnabled(false) 的模块仍出现在 allEnabled() 里」。
+        try {
+            $repository = ModuleContext::getRepository();
+
+            if (method_exists($repository, 'invalidateStatusCache')) {
+                $repository->invalidateStatusCache();
+            }
+        } catch (\Throwable) {
+            // 仓库不可用时无缓存可失效
+        }
+
+        // 同时清掉 module_enabled() 的请求级缓存（键前缀 enabled:{lower}）
+        ModuleContext::clearModuleConfigCache($this->getName());
     }
 
     public function getPriority(): int
@@ -576,46 +622,38 @@ class Module implements ModuleInterface
         return $this->moduleConfigData ?? [];
     }
 
+    /**
+     * 解析模块的主服务提供者类名
+     *
+     * 解析顺序（越具体越优先）：
+     *  1. Providers/{Module}ServiceProvider（约定名，与 Laravel 的 AppServiceProvider 同风格）
+     *  2. Providers/ModuleServiceProvider（通用名）
+     *  3. Providers/ 下任意 *ServiceProvider.php（按文件名字典序取首个，结果确定可复现）
+     * 全部以 class_exists() 校验，避免返回「文件存在但类名不符 PSR-4」的假阳性。
+     */
     public function getServiceProviderClass(): ?string
     {
-        // 优先尝试 {Module}ServiceProvider
-        $className = $this->namespace.'\\'.$this->name.'\\Providers\\'.$this->name.'ServiceProvider';
+        $base = $this->namespace.'\\'.$this->name.'\\Providers\\';
 
-        if (class_exists($className)) {
-            return $className;
+        foreach ([$this->name.'ServiceProvider', 'ModuleServiceProvider'] as $candidate) {
+            if (class_exists($base.$candidate)) {
+                return $base.$candidate;
+            }
         }
 
-        // 回退到 ModuleServiceProvider
-        $className = $this->namespace.'\\'.$this->name.'\\Providers\\ModuleServiceProvider';
-
-        if (class_exists($className)) {
-            return $className;
-        }
-
-        // 回退到 Providers/ 目录下的任意 ServiceProvider。
-        // 优先选取与模块名同构的 {Name}ServiceProvider，避免 glob 返回顺序
-        // 不确定时误选其它 Provider 类。
         $providersPath = $this->getProvidersPath();
 
-        if (is_dir($providersPath)) {
-            $files = glob($providersPath.'/*ServiceProvider.php') ?: [];
-            $preferred = $this->name.'ServiceProvider';
-            $matched = null;
+        if (! is_dir($providersPath)) {
+            return null;
+        }
 
-            foreach ($files as $file) {
-                $basename = basename($file, '.php');
-                if ($basename === $preferred) {
-                    $matched = $basename;
-                    break;
-                }
-                $matched ??= $basename;
-            }
+        $files = glob($providersPath.DIRECTORY_SEPARATOR.'*ServiceProvider.php') ?: [];
+        sort($files, SORT_STRING);
 
-            if ($matched !== null) {
-                $className = $this->namespace.'\\'.$this->name.'\\Providers\\'.$matched;
-                if (class_exists($className)) {
-                    return $className;
-                }
+        foreach ($files as $file) {
+            $className = $base.basename($file, '.php');
+            if (class_exists($className)) {
+                return $className;
             }
         }
 

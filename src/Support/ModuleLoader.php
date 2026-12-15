@@ -120,7 +120,13 @@ class ModuleLoader
 
         $this->triggerAfterLoad($modules);
 
-        $this->loadedModules = $this->repository->getEnabledNames();
+        // 结果快照只记录「本轮真正加载过」的模块（按 names 顺序），
+        // 而不是简单取 getEnabledNames()——后者会把被 loadedSet 跳过的模块也算进来，
+        // 且模块加载失败时两者会出现偏差。
+        $this->loadedModules = array_values(array_filter(
+            array_keys($modules),
+            fn (string $name): bool => isset($this->loadedSet[$name])
+        ));
     }
 
     /**
@@ -143,16 +149,18 @@ class ModuleLoader
             return;
         }
 
-        $this->loadedSet[$name] = true;
-
         // 模块实例化时可能需要初始化
         if (method_exists($module, 'initialize')) {
             $module->initialize();
         }
 
-        // 使用智能自动发现器加载模块组件
+        // 使用智能自动发现器加载模块组件。
+        // 守卫置位放在 discoverAll() 之后：若发现过程中抛异常，
+        // 保留「未加载」状态以便后续重试，而不是永久跳过该模块。
         $discovery = new ModuleAutoDiscovery($module);
         $discovery->discoverAll();
+
+        $this->loadedSet[$name] = true;
 
         // 调试日志（仅在 debug 模式）
         if (config('app.debug', false) && config('modules.debug', false)) {
@@ -197,10 +205,17 @@ class ModuleLoader
         // reloadModule() 是「显式重载单个模块」，
         // 必须先解除该模块的幂等守卫，否则 loadModule() 会直接 return，
         // 让 reloadModule() 变成空操作（与 reload() 同类问题）。
-        unset($this->loadedSet[$module->getName()]);
+        $name = $module->getName();
+        unset($this->loadedSet[$name]);
+        $this->loadedModules = array_values(array_diff($this->loadedModules, [$name]));
 
         // 重新加载
         $this->loadModule($module);
+
+        // 重载成功时同步补回结果快照，保证 getLoadedModules() 与 loadedSet 一致
+        if (isset($this->loadedSet[$name]) && ! in_array($name, $this->loadedModules, true)) {
+            $this->loadedModules[] = $name;
+        }
     }
 
     /**

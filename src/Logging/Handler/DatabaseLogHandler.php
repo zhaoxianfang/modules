@@ -134,10 +134,11 @@ class DatabaseLogHandler extends AbstractProcessingHandler
             return false;
         }
 
+        // 表存在性事实的唯一真源是 LogRecordFactory::tableExists()（与列清单同一条链路、同一 TTL）；
+        // LogContext 这里只是「当前请求/进程读到的快照」，避免重复探测：
+        // 先问 LogContext（快照），未命中再问 factory（真源），结果回写快照。
         try {
             $table = $this->table ?? (new LogModel)->getTable();
-            // 复用 LogRecordFactory 的表存在性缓存（与列清单同一条链路、同一 TTL），
-            // 消除原先"handler 与 factory 各发一次 Schema::hasTable"的重复探测。
             $exists = LogRecordFactory::tableExists($table);
         } catch (Throwable) {
             // 探测失败（数据库瞬时不可达）：记入短 TTL 负缓存后安全跳过
@@ -156,6 +157,7 @@ class DatabaseLogHandler extends AbstractProcessingHandler
         return $exists;
     }
 
+    #[\Override]
     protected function write(LogRecord $record): void
     {
         // 防御：若响应内容已经发送（headers_sent = true），说明请求已进入异常终态
@@ -269,6 +271,13 @@ class DatabaseLogHandler extends AbstractProcessingHandler
         $rest = [];
         $preRedactedLookup = LogContext::preRedactedKeyLookup();
         foreach ($extra as $key => $value) {
+            // 剔除 Laravel 13 ContextLogProcessor 注入的嵌套上下文副本（request / response）：
+            // 本模块已有对应的扁平 request_* / response_* 列承载同一信息，
+            // 再写进 extra 列既重复膨胀、又与扁平列口径不一致。
+            if ($key === 'request' || $key === 'response') {
+                continue;
+            }
+
             // isset($lookup[$key]) 取代 in_array(..., PRE_REDACTED_KEYS, true)：
             // 后者对每条日志的每个 extra 键做一次 O(27) 线性字符串扫描。
             if (isset($preRedactedLookup[$key])) {

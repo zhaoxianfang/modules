@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Str;
 use zxf\Modules\Commands\Concerns\EscapesConsoleOutput;
 use zxf\Modules\Facades\Module;
+use zxf\Modules\Support\ModuleContext;
 use zxf\Modules\Support\PathGuard;
 use zxf\Modules\Support\SafeFilesystem;
 
@@ -139,7 +140,7 @@ class ModuleDeleteCommand extends Command
         ]));
 
         $paths = array_merge(
-            [config('modules.path', base_path('Modules'))],
+            [$this->resolveModulesPath()],
             (array) config('modules.scan_paths', [])
         );
 
@@ -167,6 +168,19 @@ class ModuleDeleteCommand extends Command
     }
 
     /**
+     * 解析 modules.path（配置缺失时回退到项目根 Modules 目录）
+     *
+     * 不使用 config('modules.path', base_path('Modules'))：默认参数会在调用前求值，
+     * 裸容器下 base_path() 会抛「Call to undefined method Container::basePath()」。
+     */
+    protected function resolveModulesPath(): string
+    {
+        $configured = config('modules.path');
+
+        return is_string($configured) && $configured !== '' ? $configured : ModuleContext::basePath('Modules');
+    }
+
+    /**
      * 获取所有受信任的模块根目录（已规范化为绝对路径）
      *
      * @return array<int, string>
@@ -174,7 +188,7 @@ class ModuleDeleteCommand extends Command
     protected function trustedPaths(): array
     {
         $paths = array_merge(
-            [config('modules.path', base_path('Modules'))],
+            [$this->resolveModulesPath()],
             (array) config('modules.scan_paths', [])
         );
 

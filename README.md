@@ -334,7 +334,7 @@ User::query()->regexpReplace('phone', '(\d{3})\d{4}(\d{4})', '$1****$2', 0, 'c',
 - **动态路由生成**：路由前缀和名称前缀根据配置动态生成
 - **自动发现机制**：自动发现模块的服务提供者、路由、命令、事件等
 - **环境隔离（Laravel 13 优化）**：CLI 命令相关功能与 `src/Commands` 下的类文件仅在「命令行环境」加载，浏览器（HTTP）请求期间完全跳过，降低内存与自动加载开销
-- **Laravel 13 原生特性适配**：兼容 CSRF 新中间件 `PreventRequestForgery`、属性路由/中间件（`#[Get]`/`#[Post]`/`#[Middleware]`）与属性化授权（`#[Authorize]`），提供向量相似度查询宏 `whereVectorSimilarTo`，并支持生成 Laravel 13 一等公民 JSON:API 资源（`module:make-resource --json-api`）
+- **Laravel 13 原生特性适配**：兼容 CSRF 新中间件 `PreventRequestForgery`、Laravel 13 原生控制器属性（`#[Middleware]` / `#[Authorize]` / `#[WithoutMiddleware]`，位于 `Illuminate\Routing\Attributes\Controllers`）、声明式队列任务属性与 Laravel 13 一等公民 JSON:API 资源（`module:make-resource --json-api`）；向量相似度宏 `whereVectorSimilarTo` 桥接原生向量检索
 - **灵活配置**：支持多路由中间件组、控制器命名空间映射
 - **功能完整**：支持路由、视图、配置、迁移、命令、事件等完整功能
 - **信息统计**：提供详细的模块信息和验证功能
@@ -363,7 +363,7 @@ User::query()->regexpReplace('phone', '(\d{3})\d{4}(\d{4})', '$1****$2', 0, 'c',
 
 - **PHP 8.3+**：`composer.json` 已将最低 PHP 版本提升为 `>=8.3`（Laravel 13 的硬性要求，不再支持 PHP 8.2）。
 - **CSRF 中间件重命名**：已兼容 `VerifyCsrfToken` → `PreventRequestForgery` 的变更；模块 `web` 路由默认套用的 `web` 中间件组在 Laravel 13 中即对应新的请求伪造保护（基于 `Sec-Fetch-Site` 的来源感知校验）。
-- **属性路由 / 中间件 / 授权**：`module:make-controller --attributes` 生成的控制器使用 `#[Get]`/`#[Post]`/`#[Middleware]`，并演示 Laravel 13 新增的 `#[Authorize]` 授权属性；模块路由统一使用完整类名（FQCN）引用控制器，不再依赖 Laravel 9+ 起已移除的路由组 `namespace` 选项。
+- **控制器属性 / 授权**：`module:make-controller --attributes` 生成的控制器使用 Laravel 13 内置的控制器属性 `#[Middleware]`（`Illuminate\Routing\Attributes\Controllers\Middleware`）与 `#[Authorize]`（走 Gate 的授权中间件）；路由仍在 `Routes/*.php` 中以标准 `Route::get()` 声明（Laravel 13 未内置 `#[Get]`/`#[Post]` 方法级路由属性，属第三方包能力）。模块路由统一使用完整类名（FQCN）引用控制器，不再依赖 Laravel 9+ 起已移除的路由组 `namespace` 选项。
 - **向量相似度检索**：扩展查询宏提供 `whereVectorSimilarTo` / `orderByVectorDistance`，桥接 Laravel 13 查询构造器原生向量检索能力（配合 PostgreSQL + pgvector 等向量数据库实现语义 / 相似度搜索）。
 - **JSON:API 资源（一等公民）**：`module:make-resource --json-api` 生成继承 `Illuminate\Http\Resources\JsonApi\JsonApiResource` 的资源，自动输出符合 JSON:API 规范的响应（自动处理 `type`/`id`/`attributes`/`relationships`、`?include=` 关联包含与 `?fields=` 稀疏字段集，并附带合规的 `Content-Type` 头）。
 - **声明式队列任务配置**：`module:make-job` 生成实现 `ShouldQueue` 的任务类，默认演示 Laravel 13 新增的 `Illuminate\Queue\Attributes` 属性化配置（`#[Tries]`/`#[Backoff]`/`#[Timeout]`/`#[FailOnTimeout]`/`#[MaxExceptions]`/`#[DeleteWhenMissingModels]`），以属性声明替代传统的 `public $tries` 等字段，配置更集中且与传统方式兼容。
@@ -586,7 +586,7 @@ php artisan module:make-controller Blog PostController
 php artisan module:make-controller Blog PostController --web
 php artisan module:make-controller Blog PostController --api
 
-# 使用 Laravel 13 属性路由风格（#[Get]/#[Post]/#[Middleware]）
+# 使用 Laravel 13 控制器属性风格（#[Middleware] / #[Authorize]）
 php artisan module:make-controller Blog PostController --attributes
 
 # 创建模型

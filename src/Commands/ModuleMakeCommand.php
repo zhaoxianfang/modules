@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Str;
 use zxf\Modules\Commands\Concerns\EscapesConsoleOutput;
 use zxf\Modules\Facades\Module;
+use zxf\Modules\Support\ModuleContext;
 use zxf\Modules\Support\PathGuard;
 use zxf\Modules\Support\SafeFilesystem;
 use zxf\Modules\Support\StubGenerator;
@@ -153,7 +154,7 @@ class ModuleMakeCommand extends Command
             }
 
             $this->info("模块 [{$this->esc($name)}] 创建成功");
-            $this->line('用户指南位置: '.config('modules.path', base_path('Modules')).'/UserGuide.md');
+            $this->line('用户指南位置: '.ModuleContext::basePath('Modules').'/UserGuide.md');
 
             // 模块集合已发生变化：失效模块缓存（元数据 + 自动发现清单），
             // 确保下一个请求重新扫描磁盘并注册新模块的路由、视图、迁移等组件，
@@ -212,7 +213,8 @@ class ModuleMakeCommand extends Command
      */
     protected function publishModulesUserGuide(): void
     {
-        $modulesPath = config('modules.path', base_path('Modules'));
+        $modulesPath = ModuleContext::basePath('Modules');
+            $modulesPath = is_string($configured = config('modules.path')) && $configured !== '' ? $configured : $modulesPath;
         $guidePath = $modulesPath.'/UserGuide.md';
 
         // 检查是否已存在用户指南
@@ -513,6 +515,7 @@ class ModuleMakeCommand extends Command
             'replacements' => [
                 '{{NAME}}' => $moduleName,
                 '{{LOWER_NAME}}' => $lowerName,
+                '{{MODULE_NAMESPACE}}' => $namespace.'\\'.$moduleName,
             ],
         ];
 
@@ -569,6 +572,7 @@ class ModuleMakeCommand extends Command
             'replacements' => [
                 '{{NAMESPACE}}' => $namespace,
                 '{{NAME}}' => $moduleName,
+                '{{LOWER_NAME}}' => $lowerName,
                 '{{CLASS}}' => $moduleName.'Test',
             ],
         ];

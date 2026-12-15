@@ -342,12 +342,12 @@ use zxf\Modules\BuilderQuery\WindowMacros\WithRecursiveMacro;
  * @method $this reverseString(string $column, string $alias = 'reversed') SELECT中反转字符串（REVERSE）
  * @method $this padString(string $column, int $length, string $padString, string $position = 'left', string $alias = 'padded') SELECT中填充字符串到指定长度（LPAD/RPAD），用于编号格式化
  *                                                                                                                              ===== 23. 索引与优化器提示（性能调优入口）=====
- * @method $this useIndex(string|array $index, string $for = '', ?string $table = null) 建议优化器使用指定索引（MySQL USE INDEX；PG 经 pg_hint_plan IndexScan）
- * @method $this forceIndex(string|array $index, string $for = '', ?string $table = null) 强制优化器使用指定索引（MySQL FORCE INDEX；PG 经 pg_hint_plan）
- * @method $this ignoreIndex(string|array $index, string $for = '', ?string $table = null) 指示优化器忽略指定索引（MySQL IGNORE INDEX；PG 经 pg_hint_plan NoIndexScan）
+ * @method $this indexHint(string|array $index, string $for = '', ?string $table = null) 建议优化器使用指定索引（本包别名：支持 FOR 作用范围与 PG 提示；简单场景用框架原生 useIndex($index)）
+ * @method $this forceIndexHint(string|array $index, string $for = '', ?string $table = null) 强制优化器使用指定索引（本包别名；简单场景用框架原生 forceIndex($index)）
+ * @method $this ignoreIndexHint(string|array $index, string $for = '', ?string $table = null) 指示优化器忽略指定索引（本包别名；简单场景用框架原生 ignoreIndex($index)）
  * @method $this optimizerHints(string|array $hints) 注入任意 MySQL 优化器提示（包裹在 /*+ ... *\/ 中，幂等仅出现一次）
  * @method $this maxExecutionTime(int $milliseconds) 限制单条查询最大执行毫秒数（性能守卫，防卡死；MySQL 原生 / PG 经 pg_hint_plan）
- * @method $this straightJoin() 强制 MySQL 按 FROM 顺序执行连接（STRAIGHT_JOIN；仅 MySQL 有效）
+ * @method $this straightJoinSelect() 给当前查询加 STRAIGHT_JOIN 前缀（仅 MySQL 有效；原生 straightJoin 用于表连接语法，语义不同）
  *                              ===== 24. 查询守卫与诊断（防失控 + 慢查询定位）=====
  * @method $this withLimitGuard(int $limit = 1000) 软守卫：仅当未设 LIMIT 时补安全上限，避免意外全表返回/扫描
  * @method $this requireLimit(?int $maxAllowed = null) 硬守卫：未设 LIMIT 或超阈值直接拒绝执行（fail-fast）
@@ -540,6 +540,16 @@ class MacrosBuilder extends Builder
          *           MySQL 或需要自定义度量、Top-K 时请改用 VectorMacro 的向量宏。
          */
         Builder::macro('whereVectorSimilarTo', function (string $column, $value, ?float $minSimilarity = null, bool $order = true) {
+            // 原生方法存在性守卫：该能力依赖 Laravel 13+ 的 Query\Builder::whereVectorSimilarTo()，
+            // Laravel 11/12 上缺失 → 抛 BadMethodCallException 并给出可操作的提示，
+            // 而不是让异常在框架内部以含糊的「Call to undefined method」冒泡。
+            if (! method_exists(\Illuminate\Database\Query\Builder::class, 'whereVectorSimilarTo')) {
+                throw new \BadMethodCallException(
+                    'whereVectorSimilarTo() 依赖 Laravel 13+ 的原生向量检索能力，当前框架版本不支持；'
+                    .'请改用 VectorMacro 的 vectorKnn()/whereVectorDistance() 等跨版本向量宏。'
+                );
+            }
+
             // 校验列名标识符（与其他宏一致，防止列名注入）
             $column = MacrosBuilder::assertValidIdentifier($column, 'column');
 
@@ -586,6 +596,13 @@ class MacrosBuilder extends Builder
          * @scenario PostgreSQL + pgvector 的近邻排序分页；跨库或需自定义度量请用 VectorMacro。
          */
         Builder::macro('orderByVectorDistance', function (string $column, $value) {
+            // 同 whereVectorSimilarTo：原生方法缺失时给出明确提示
+            if (! method_exists(\Illuminate\Database\Query\Builder::class, 'orderByVectorDistance')) {
+                throw new \BadMethodCallException(
+                    'orderByVectorDistance() 依赖 Laravel 13+ 的原生向量检索能力，当前框架版本不支持。'
+                );
+            }
+
             // 校验列名标识符
             $column = MacrosBuilder::assertValidIdentifier($column, 'column');
 

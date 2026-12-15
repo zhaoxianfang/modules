@@ -23,6 +23,7 @@ use zxf\Modules\Contracts\ModuleInterface;
 use zxf\Modules\Contracts\RepositoryInterface;
 use zxf\Modules\Module;
 use zxf\Modules\Support\ModuleContext;
+use zxf\Modules\Support\Resolver;
 use zxf\Modules\Support\StubGenerator;
 
 // ============================================================================
@@ -192,20 +193,22 @@ if (! function_exists('module_enabled')) {
      */
     function module_enabled(?string $module = null): bool
     {
-        static $cache = [];
         $module ??= module_name(false, false);
 
         if (empty($module)) {
             return false;
         }
 
-        return $cache[$module] ??= (function () use ($module): bool {
+        // 缓存走 ModuleContext 的请求级缓存：setEnabled()/reload()/请求结束时
+        // 都能被统一失效；函数内 static 数组无法被外部清理，长驻进程下会读到过期值。
+        // 键名必须以 `{lower}::` 开头，才能被 clearModuleConfigCache($module) 的前缀规则命中。
+        return (bool) ModuleContext::getModuleConfigCached(strtolower($module).'::enabled', function () use ($module): bool {
             try {
                 return ModuleContext::getRepository()->find($module)?->isEnabled() ?? false;
             } catch (Throwable) {
                 return false;
             }
-        })();
+        });
     }
 }
 
@@ -671,6 +674,9 @@ if (! function_exists('module_asset')) {
     /**
      * 生成模块静态资源 URL
      *
+     * 资源发布根目录取自 config('modules.assets')（默认 public/modules），
+     * 早期硬编码 'modules/' 会使该配置项形同虚设。
+     *
      * @param  string  $asset  资源路径
      * @param  string|null  $module  模块名称
      */
@@ -678,7 +684,18 @@ if (! function_exists('module_asset')) {
     {
         $module ??= module_name(false, false) ?: 'default';
 
-        return asset('modules/'.strtolower($module).'/'.ltrim($asset, '/'));
+        $assetsRoot = (string) ModuleContext::getConfig('modules.assets', '');
+        $baseUrl = $assetsRoot !== '' ? rtrim($assetsRoot, '/\\') : 'modules';
+
+        // assets 配置可能是绝对文件系统路径（默认 public_path('modules')），
+        // 这里只取其在 public 下的相对部分；拿不到时退化为 'modules'。
+        $publicPath = ModuleContext::publicPath();
+        if ($publicPath !== '' && str_starts_with($baseUrl, rtrim($publicPath, '/\\'))) {
+            $baseUrl = ltrim(substr($baseUrl, strlen(rtrim($publicPath, '/\\'))), '/\\');
+        }
+        $baseUrl = $baseUrl !== '' ? $baseUrl : 'modules';
+
+        return asset($baseUrl.'/'.strtolower($module).'/'.ltrim($asset, '/'));
     }
 }
 
@@ -1014,65 +1031,21 @@ if (! function_exists('source_local_website')) {
 
 if (! function_exists('after_class_calling')) {
     /**
-     * 在类方法调用前执行初始化方法（支持依赖注入）
+     * 调用对象的初始化方法（支持构造参数/依赖注入）
      *
-     * @param  object  $class  类实例
-     * @param  string  $method  方法名
-     * @param  array  ...$args  参数
+     * 兼容旧签名：`after_class_calling($obj, 'initialize', [$request])`。
+     * 实现统一委托 {@see Resolver::call()}，不再重复造轮子。
+     *
+     * @param  object  $class  目标对象
+     * @param  string  $method  方法名（不存在则忽略）
+     * @param  array  ...$args  显式参数列表（按位置传递）
+     *
+     * @throws \InvalidArgumentException 参数无法解析时抛出（不再静默吞掉）
      */
     function after_class_calling(object $class, string $method = 'initialize', array ...$args): void
     {
-        try {
-            if (! is_object($class) || ! method_exists($class, $method)) {
-                return;
-            }
+        $provided = ! empty($args) ? reset($args) : [];
 
-            $reflectionMethod = new ReflectionMethod($class, $method);
-            $paramsArgs = ! empty($args) ? reset($args) : [];
-            $index = -1;
-
-            $dependencies = array_map(function (ReflectionParameter $parameter) use (&$index, $paramsArgs): mixed {
-                $index++;
-                $paramName = $parameter->getType()?->getName();
-
-                // 类或可调用类型
-                if (! empty($paramName) && (class_exists($paramName) || is_callable($paramName))) {
-                    return $paramName;
-                }
-
-                $argIndex = $index + 1;
-
-                // 使用传入的值（必须用 array_key_exists 判断，否则 0/false/'' 等合法值会被忽略）
-                if (array_key_exists($index, $paramsArgs)) {
-                    if (empty($paramName) || (function_exists('is_'.$paramName)
-                        && call_user_func('is_'.$paramName, $paramsArgs[$index]))) {
-                        return $paramsArgs[$index];
-                    }
-                    throw new Exception("Parameter #{$argIndex} type mismatch: expected '{$paramName}'");
-                }
-
-                // 默认值
-                if ($parameter->isDefaultValueAvailable()) {
-                    return $parameter->getDefaultValue();
-                }
-
-                throw new Exception("Parameter #{$argIndex} '\${$parameter->getName()}' cannot be empty");
-            }, $reflectionMethod->getParameters());
-
-            // 解析依赖注入
-            $resolved = array_map(function (mixed $param): mixed {
-                if (is_string($param) && class_exists($param)) {
-                    return function_exists('app') ? app($param) : new $param;
-                }
-
-                return $param;
-            }, $dependencies);
-
-            $reflectionMethod->invokeArgs($class, $resolved);
-        } catch (ReflectionException) {
-            // 静默失败
-        } catch (Throwable) {
-            // 静默失败
-        }
+        Resolver::call($class, $method, is_array($provided) ? $provided : []);
     }
 }

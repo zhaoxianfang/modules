@@ -32,6 +32,7 @@ use zxf\Modules\Logging\LogContext;
  */
 class RequestContextProcessor implements ProcessorInterface
 {
+    #[\Override]
     public function __invoke(LogRecord $record): LogRecord
     {
         // 无有效请求上下文（CLI、队列 worker、尚未进入中间件）→ 原样返回，零开销

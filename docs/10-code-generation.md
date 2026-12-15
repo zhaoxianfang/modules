@@ -416,7 +416,7 @@ php artisan module:make-controller <module> <name> [--type=web] [--force] [--pla
 | `--type=<type>` | 控制器类型（可自定义，如 web、api、admin、mobile 等） | `web` |
 | `--force`       | 覆盖已存在的控制器                            | false |
 | `--plain`       | 创建空控制器（无 CRUD 方法）                    | false |
-| `--attributes`  | 使用 Laravel 13 属性路由/中间件风格（#[Get]/#[Post]/#[Middleware]）生成 | false |
+| `--attributes`  | 使用 Laravel 13 控制器属性风格（#[Middleware] / #[Authorize]）生成 | false |
 
 ### 示例
 
@@ -510,26 +510,26 @@ class PostController extends Controller
 | `api`   | `Http/Controllers/Api/`   | `api`       | API 控制器   |
 | `admin` | `Http/Controllers/Admin/` | `web,admin` | 后台管理控制器   |
 
-#### Laravel 13 属性路由风格（`--attributes`）
+#### Laravel 13 控制器属性风格（`--attributes`）
 
-从 Laravel 13 起，可使用 `--attributes` 选项生成基于 PHP 8 属性的控制器，
-直接在类/方法上使用 `#[Middleware('web')]`、`#[Get('/')]`、`#[Post('store')]`
-声明中间件与路由，无需在 `Routes/` 文件中注册：
+可使用 `--attributes` 选项生成使用 Laravel 13 内置控制器属性的控制器，
+在类/方法上使用 `#[Middleware('web')]` 与 `#[Authorize(...)]`
+声明中间件与授权（属性类位于 `Illuminate\Routing\Attributes\Controllers`）：
 
 ```php
-use Illuminate\Routing\Attributes\Get;
-use Illuminate\Routing\Attributes\Middleware;
+use Illuminate\Routing\Attributes\Controllers\Authorize;
+use Illuminate\Routing\Attributes\Controllers\Middleware;
 
 #[Middleware('web')]
-class PostController extends Controller
+class PostController extends DemoBaseController
 {
-    #[Get('/')]
-    public function index() { /* ... */ }
+    // #[Authorize('create', Post::class)]
+    public function store(Request $request) { /* ... */ }
 }
 ```
 
-> 需要 Laravel 13+ 并在宿主应用启用属性路由（bootstrap/app.php 的 `withRouting()`
-> 开启 attribute routing）后才会被框架自动扫描注册。
+> 路由仍在模块的 `Routes/*.php` 中用标准 `Route::get()` / `Route::post()` 声明：
+> Laravel 13 未内置 `#[Get]`/`#[Post]` 这类方法级路由属性（那属于第三方包能力）。
 
 ---
 

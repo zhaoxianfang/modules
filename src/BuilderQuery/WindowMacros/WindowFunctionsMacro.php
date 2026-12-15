@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace zxf\Modules\BuilderQuery\WindowMacros;
 
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
 use zxf\Modules\BuilderQuery\Concerns\BaseMacro;
 
 /**

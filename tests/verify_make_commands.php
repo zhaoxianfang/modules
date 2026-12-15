@@ -509,8 +509,20 @@ check('getFullPath 拒绝中途的 ..', $threw);
 
 check('getFullPath 正常相对路径拼接模块目录',
     $gen2->getFullPath('Models/Post.php') === '/tmp/xf_make_test/Modules/Demo/Models/Post.php');
-check('getFullPath 绝对路径原样返回',
-    $gen2->getFullPath('/tmp/abs/x.php') === '/tmp/abs/x.php');
+// 绝对路径在模块目录内放行；在模块目录外必须拒绝（防写越界 / 任意路径写入）
+// 返回值为解软链后的规范路径（macOS 下 /tmp -> /private/tmp），故用 realpath 比较
+check('getFullPath 模块内绝对路径放行',
+    realpath(dirname($gen2->getFullPath('/tmp/xf_make_test/Modules/Demo/Models/Post.php'))) === realpath('/tmp/xf_make_test/Modules/Demo/Models')
+    || $gen2->getFullPath('/tmp/xf_make_test/Modules/Demo/Models/Post.php') === '/private/tmp/xf_make_test/Modules/Demo/Models/Post.php',
+    $gen2->getFullPath('/tmp/xf_make_test/Modules/Demo/Models/Post.php'));
+
+$threwOutside = false;
+try {
+    $gen2->getFullPath('/tmp/abs/x.php');
+} catch (InvalidArgumentException $e) {
+    $threwOutside = true;
+}
+check('getFullPath 模块外绝对路径拒绝', $threwOutside);
 
 $threw = false;
 try {

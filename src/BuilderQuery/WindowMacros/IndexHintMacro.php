@@ -13,10 +13,10 @@ use zxf\Modules\BuilderQuery\Concerns\BaseMacro;
  * 系统化封装，把「引导优化器走正确索引 / 限制执行成本 / 强制连接顺序」等高频性能调优手段
  * 抽象为语义化宏。这些宏直接决定查询是否命中索引、是否发生全表扫描，是系统最常见的性能瓶颈入口。
  * 提供的宏：
- *  - useIndex / forceIndex / ignoreIndex：索引提示（MySQL 原生 INDEX HINT；PG 经 pg_hint_plan 的 IndexScan/NoIndexScan）
+ *  - indexHint / forceIndexHint / ignoreIndexHint（别名）：索引提示（MySQL 原生 INDEX HINT；PG 经 pg_hint_plan）
  *  - optimizerHints：任意 MySQL 优化器提示（MAX_EXECUTION_TIME / JOIN_ORDER / HASH_JOIN / SKIP_SCAN / SET_VAR 等）
  *  - maxExecutionTime：单次查询最大执行毫秒数（防卡死的性能守卫）
- *  - straightJoin：强制 MySQL 按 FROM 顺序做连接（特定大表 JOIN 场景可显著提速）
+ *  - straightJoinSelect（别名）：给查询加 STRAIGHT_JOIN 前缀（特定大表 JOIN 场景可显著提速）
  * 双构建器友好：全部通过 {@see BaseMacro::addSelectPrefix()} / {@see BaseMacro::addOptimizerHint()}
  * 注入，SQL 片段均经 grammar wrap，字面量走参数绑定；PG 侧的提示依赖 pg_hint_plan 扩展，
  * 若未安装则注释无害（不会报错），已在各宏注释中说明。
@@ -37,7 +37,13 @@ class IndexHintMacro extends BaseMacro
     }
 
     /**
-     * 注册索引提示宏（useIndex / forceIndex / ignoreIndex）。
+     * 注册索引提示宏（别名 indexHint / forceIndexHint / ignoreIndexHint）。
+     *
+     * ⚠ 同名方法 `useIndex()` / `forceIndex()` / `ignoreIndex()` 自 Laravel 13 起已是
+     *   `Illuminate\Database\Query\Builder` 的原生方法；`BaseMacro::define()` 检测到
+     *   「任一侧有原生同名方法」时会双构建器统一不注册同名宏、改走本组别名
+     *   （避免 Model::query() 走本包 3 参宏而 DB::table() 走框架原生 1 参方法的分裂）。
+     *   简单场景直接用框架原生 `useIndex($index)` 即可。
      */
     public static function registerIndexHints(): void
     {
@@ -52,8 +58,9 @@ class IndexHintMacro extends BaseMacro
          *
          * @example
          * // 订单列表强制走 user_id + created_at 复合索引，避免优化器误判走全表
-         * Order::query()->useIndex(['idx_user_created'])->where('user_id', $uid)->get();
-         * DB::table('orders')->useIndex('idx_user_created', 'join')->where('user_id', $uid)->get();
+         * Order::query()->indexHint(['idx_user_created'])->where('user_id', $uid)->get();
+         * DB::table('orders')->indexHint('idx_user_created', 'join')->where('user_id', $uid)->get();
+         * // 简单场景（仅列索引名）直接用框架原生：Order::query()->useIndex('idx_user_created')
          *
          * @scenario 慢查询因优化器选错索引导致全表扫描；经 EXPLAIN 确认后显式引导正确索引。
          */
@@ -74,7 +81,7 @@ class IndexHintMacro extends BaseMacro
          *
          * @example
          * // 明知 idx_status 选择性极高，强制使用以覆盖优化器的错误估计
-         * Order::query()->forceIndex('idx_status')->where('status', 1)->get();
+         * Order::query()->forceIndexHint('idx_status')->where('status', 1)->get();
          *
          * @scenario 优化器基于过期统计信息低估索引收益，导致本应走索引却走全表/错误索引。
          */
@@ -95,7 +102,7 @@ class IndexHintMacro extends BaseMacro
          *
          * @example
          * // 某索引因碎片严重反而更慢，临时忽略它
-         * Order::query()->ignoreIndex('idx_bad')->whereBetween('created_at', [$s, $e])->get();
+         * Order::query()->ignoreIndexHint('idx_bad')->whereBetween('created_at', [$s, $e])->get();
          *
          * @scenario 某个索引维护成本高或选择性差，强制让优化器放弃它。
          */
@@ -109,7 +116,11 @@ class IndexHintMacro extends BaseMacro
     }
 
     /**
-     * 注册优化器 / 执行守卫宏（optimizerHints / maxExecutionTime / straightJoin）。
+     * 注册优化器 / 执行守卫宏（optimizerHints / maxExecutionTime / straightJoinSelect）。
+     *
+     * ⚠ `straightJoin()` 自 Laravel 13 起是 Query\Builder 的原生表连接方法（4 参），
+     *   与本宏「给查询加 STRAIGHT_JOIN 前缀」的语义完全不同；故同名宏不注册，
+     *   本包能力出口为别名 `straightJoinSelect()`。
      */
     public static function registerOptimizerHints(): void
     {
@@ -179,7 +190,7 @@ class IndexHintMacro extends BaseMacro
          *
          * @example
          * // 让大表 orders 作为驱动表先扫描，再关联小表
-         * DB::table('orders')->straightJoin()->join('users', 'users.id', '=', 'orders.user_id')->get();
+         * DB::table('orders')->straightJoinSelect()->join('users', 'users.id', '=', 'orders.user_id')->get();
          *
          * @scenario 多表 JOIN 优化器选错驱动表，经 EXPLAIN 确认后强制连接顺序。
          */

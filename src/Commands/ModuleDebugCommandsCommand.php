@@ -151,8 +151,8 @@ class ModuleDebugCommandsCommand extends Command
 
                             $reflection = new \ReflectionClass($commandClass);
                             if ($reflection->hasProperty('signature')) {
+                                // PHP 8.1+ 起反射属性默认即可访问，无需 setAccessible()（已无非权限限制）
                                 $signatureProperty = $reflection->getProperty('signature');
-                                $signatureProperty->setAccessible(true);
                                 $instance = app($commandClass);
                                 $signature = $signatureProperty->getValue($instance);
                                 $this->line("      签名: {$this->esc($signature)}");

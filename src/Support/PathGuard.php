@@ -192,8 +192,12 @@ trait PathGuard
             }
         }
 
-        if ($roots === [] && function_exists('base_path')) {
-            $roots[] = base_path('Modules');
+        // 兜底：项目根 Modules 目录。
+        // 不可直接用 base_path()：function_exists('base_path') 恒为 true，
+        // 但它内部调用 app()->basePath()，裸容器下会抛
+        // 「Call to undefined method Container::basePath()」；统一走能力感知的 ModuleContext。
+        if ($roots === []) {
+            $roots[] = ModuleContext::basePath('Modules');
         }
 
         return $roots;

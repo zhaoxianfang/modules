@@ -478,4 +478,20 @@ class ModuleContext
 
         return self::basePath('resources'.($path !== '' ? '/'.ltrim($path, '/') : ''));
     }
+
+    /**
+     * 安全的 public_path()
+     */
+    public static function publicPath(string $path = ''): string
+    {
+        if (self::supportsFoundationPaths() && method_exists(app(), 'publicPath')) {
+            try {
+                return public_path($path);
+            } catch (\Throwable) {
+                // 落到下面的兜底
+            }
+        }
+
+        return self::basePath('public'.($path !== '' ? '/'.ltrim($path, '/') : ''));
+    }
 }

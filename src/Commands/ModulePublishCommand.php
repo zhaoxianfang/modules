@@ -6,6 +6,7 @@ namespace zxf\Modules\Commands;
 
 use Illuminate\Console\Command;
 use zxf\Modules\Commands\Concerns\EscapesConsoleOutput;
+use zxf\Modules\Support\ModuleContext;
 use zxf\Modules\Support\SafeFilesystem;
 
 /**
@@ -107,7 +108,8 @@ class ModulePublishCommand extends Command
      */
     protected function publishUserGuide(bool $force): ?bool
     {
-        $modulesPath = config('modules.path', base_path('Modules'));
+        $modulesPath = ModuleContext::basePath('Modules');
+        $modulesPath = is_string($configured = config('modules.path')) && $configured !== '' ? $configured : $modulesPath;
         $guidePath = $modulesPath.'/UserGuide.md';
 
         $this->line('<comment>📖 发布用户指南...</comment>');

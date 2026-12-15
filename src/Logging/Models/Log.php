@@ -376,7 +376,12 @@ class Log extends Model
         return $userId === null ? $query : $query->where('user_id', $userId);
     }
 
-    /** 默认排序：最新在前（同秒内按自增 id 倒序，保证分页稳定不重复） */
+    /**
+     * 默认排序：最新在前（同秒内按自增 id 倒序，保证分页稳定不重复）。
+     *
+     * 不直接用 Laravel 原生 `latest()`：它只生成 `order by created_at desc`，
+     * 同一秒内的多条日志排序不稳定，分页会出现重复/漏行；这里追加 id 兜底。
+     */
     public function scopeOrdered(Builder $query): Builder
     {
         return $query->orderByDesc('created_at')->orderByDesc('id');

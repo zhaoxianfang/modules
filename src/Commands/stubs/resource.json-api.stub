@@ -2,6 +2,7 @@
 
 namespace {{NAMESPACE}}\{{NAME}}\Http\Resources;
 
+use Illuminate\Http\Request;
 use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use Illuminate\Support\Str;
 
@@ -31,10 +32,13 @@ class {{CLASS}} extends JsonApiResource
     /**
      * 资源类型（JSON:API 必需的 "type" 成员）
      *
+     * 父类签名为 `toType(Request $request)`，覆写时必须保持参数列表一致，
+     * 否则触发 PHP 的「Declaration must be compatible」致命错误。
+     *
      * 默认基于类名去掉 "Resource" 后缀后转为蛇形复数
      * （如 PostResource => "posts"）。可按需覆盖为固定字符串。
      */
-    public function toType(): string
+    public function toType(Request $request)
     {
         $name = Str::beforeLast(class_basename($this), 'Resource');
 
@@ -42,11 +46,25 @@ class {{CLASS}} extends JsonApiResource
     }
 
     /**
+     * 资源 ID（JSON:API 的 "id" 成员，返回 string|null）
+     *
+     * 父类返回 null；这里自动取模型主键，按 JSON:API 规范以字符串形式输出。
+     */
+    public function toId(Request $request)
+    {
+        $id = is_object($this->resource) && method_exists($this->resource, 'getKey')
+            ? $this->resource->getKey()
+            : ($this->resource['id'] ?? null);
+
+        return $id === null ? null : (string) $id;
+    }
+
+    /**
      * 资源属性（对应 JSON:API 的 "attributes" 对象）
      *
      * 直接声明字段名数组即可；如需派生属性可改写为：
      * <code>
-     * public function toAttributes($request): array
+     * public function toAttributes(Request $request): array
      * {
      *     return ['id' => $this->id, 'full_name' => $this->first_name.' '.$this->last_name];
      * }

@@ -273,7 +273,9 @@ class ModelMakeCommand extends AbstractMakeCommand
         $generator = $this->makeStubGenerator();
         $generator
             ->addReplacement('{{CLASS}}', $modelName.'Factory')
-            ->addReplacement('{{MODEL_CLASS}}', $modelName);
+            ->addReplacement('{{MODEL_CLASS}}', $modelName)
+            ->addReplacement('{{MODULE_NAMESPACE}}', $this->module->getNamespace().'\\'.$moduleName)
+            ->addReplacement('{{NAME}}', $moduleName);
 
         $result = $this->writeStub($generator, 'factory.stub', $relativePath, '数据工厂', $force);
 

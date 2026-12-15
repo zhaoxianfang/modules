@@ -2,23 +2,23 @@
 
 namespace {{NAMESPACE}}\{{NAME}}\Http\Controllers{{CONTROLLER_SUBNAMESPACE}};
 
-use Illuminate\Foundation\Attributes\Authorize;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Attributes\Get;
-use Illuminate\Routing\Attributes\Post;
-use Illuminate\Routing\Attributes\Middleware;
+use Illuminate\Routing\Attributes\Controllers\Authorize;
+use Illuminate\Routing\Attributes\Controllers\Middleware;
 use {{NAMESPACE}}\{{NAME}}\Http\Controllers\{{BASE_CLASS}};
 
 /**
- * {{CLASS}} 控制器（Laravel 13 属性路由风格）
+ * {{CLASS}} 控制器（Laravel 13 控制器属性风格）
  *
- * 使用 PHP 8 属性声明路由与中间件，无需在 Routes/ 文件中重复注册：
- *   - #[Middleware('web')]        为整个控制器应用 web 中间件组（Session、CSRF 等）
- *   - #[Get('/')] / #[Post('x')]  声明 HTTP 动词与 URI
+ * Laravel 13 内置的控制器级属性（位于 Illuminate\Routing\Attributes\Controllers）：
+ *   - #[Middleware('web')]                为整个控制器或其方法声明中间件
+ *   - #[Authorize('update', Post::class)] 声明授权检查（走 Gate）
+ *   - #[WithoutMiddleware('auth')]        排除某个已继承的中间件
  *
- * ⚠ 前置条件：需要 Laravel 13+ 并在宿主应用中启用属性路由
- * （bootstrap/app.php 的 withRouting() 开启 attribute routing）。
- * 继承基础控制器，可以使用 success() / error() 方法返回 JSON 响应。
+ * ⚠ 路由声明仍写在模块的 Routes/*.php 文件中（Laravel 13 未内置 #[Get]/#[Post]
+ *   方法级路由属性，那类属性由第三方包提供）。下文以注释给出对应路由写法。
+ *
+ * 继承基础控制器，可使用 success() / error() 等统一响应方法。
  */
 #[Middleware('web')]
 class {{CLASS}} extends {{BASE_CLASS}}
@@ -26,27 +26,24 @@ class {{CLASS}} extends {{BASE_CLASS}}
     /**
      * 显示欢迎页面
      *
-     * @return \Illuminate\View\View 返回视图
+     * 路由：Route::get('welcome', [{{CLASS}}::class, 'index'])->name('{{LOWER_NAME}}.welcome');
+     *
+     * @return \Illuminate\View\View
      */
-    #[Get('/')]
     public function index()
     {
-        // 返回模块欢迎页面
         return view('{{LOWER_NAME}}::welcome');
     }
 
     /**
      * 示例：获取资源列表
      *
-     * @return \Illuminate\Http\JsonResponse 返回 JSON 响应
+     * 路由：Route::get('list', [{{CLASS}}::class, 'list']);
+     *
+     * @return \Illuminate\Http\JsonResponse
      */
-    #[Get('list')]
     public function list()
     {
-        // 示例代码：
-        // $items = \{{NAMESPACE}}\{{NAME}}\Models\{{NAME}}::latest()->paginate(15);
-        // return $this->success($items, '获取成功');
-
         return $this->success([
             'message' => '请实现您的业务逻辑',
             'module' => '{{NAME}}',
@@ -57,16 +54,13 @@ class {{CLASS}} extends {{BASE_CLASS}}
     /**
      * 示例：获取单个资源详情
      *
-     * @param int $id 资源 ID
-     * @return \Illuminate\Http\JsonResponse 返回 JSON 响应
+     * 路由：Route::get('show/{id}', [{{CLASS}}::class, 'show']);
+     *
+     * @param  int|string  $id  资源 ID
+     * @return \Illuminate\Http\JsonResponse
      */
-    #[Get('show/{id}')]
     public function show($id)
     {
-        // 示例代码：
-        // $item = \{{NAMESPACE}}\{{NAME}}\Models\{{NAME}}::findOrFail($id);
-        // return $this->success($item, '获取成功');
-
         return $this->success([
             'id' => $id,
             'message' => '请实现您的业务逻辑',
@@ -74,29 +68,19 @@ class {{CLASS}} extends {{BASE_CLASS}}
     }
 
     /**
-     * 示例：创建新资源
+     * 示例：创建新资源（附带授权声明示例）
      *
-     * 演示 Laravel 13 新增的 #[Authorize] 授权属性：
-     * 取消下一行注释即可基于策略对当前模型进行 'create' 授权检查
-     * （需确保已通过 module:make-policy 生成对应策略类）。
+     * 路由：Route::post('store', [{{CLASS}}::class, 'store']);
+     * 授权：取消下行注释即对 create 动作做 Gate 检查（需存在对应 Policy）
      *
-     * @param \Illuminate\Http\Request $request 请求对象
-     * @return \Illuminate\Http\JsonResponse 返回 JSON 响应
+     * @return \Illuminate\Http\JsonResponse
      */
-    #[Post('store')]
-    // #[Authorize('create', {{NAME}}::class)]
+    // #[Authorize('create', \{{NAMESPACE}}\{{NAME}}\Models\{{NAME}}::class)]
     public function store(Request $request)
     {
-        // 验证请求数据
         $validated = $request->validate([
-            // 添加您的验证规则，例如：
             // 'name' => 'required|string|max:255',
-            // 'description' => 'nullable|string',
         ]);
-
-        // 示例代码：
-        // $item = \{{NAMESPACE}}\{{NAME}}\Models\{{NAME}}::create($validated);
-        // return $this->success($item, '创建成功', 201);
 
         return $this->success($validated, '创建成功（示例）', 201);
     }
@@ -104,22 +88,16 @@ class {{CLASS}} extends {{BASE_CLASS}}
     /**
      * 示例：更新资源
      *
-     * @param \Illuminate\Http\Request $request 请求对象
-     * @param int $id 资源 ID
-     * @return \Illuminate\Http\JsonResponse 返回 JSON 响应
+     * 路由：Route::put('update/{id}', [{{CLASS}}::class, 'update']);
+     *
+     * @param  int|string  $id  资源 ID
+     * @return \Illuminate\Http\JsonResponse
      */
-    #[Post('update/{id}')]
     public function update(Request $request, $id)
     {
-        // 验证请求数据
         $validated = $request->validate([
             // 'name' => 'sometimes|required|string|max:255',
         ]);
-
-        // 示例代码：
-        // $item = \{{NAMESPACE}}\{{NAME}}\Models\{{NAME}}::findOrFail($id);
-        // $item->update($validated);
-        // return $this->success($item, '更新成功');
 
         return $this->success($validated, '更新成功（示例）');
     }
@@ -127,16 +105,13 @@ class {{CLASS}} extends {{BASE_CLASS}}
     /**
      * 示例：删除资源
      *
-     * @param int $id 资源 ID
-     * @return \Illuminate\Http\JsonResponse 返回 JSON 响应
+     * 路由：Route::delete('delete/{id}', [{{CLASS}}::class, 'destroy']);
+     *
+     * @param  int|string  $id  资源 ID
+     * @return \Illuminate\Http\JsonResponse
      */
-    #[Post('delete/{id}')]
     public function destroy($id)
     {
-        // 示例代码：
-        // \{{NAMESPACE}}\{{NAME}}\Models\{{NAME}}::findOrFail($id)->delete();
-        // return $this->success(null, '删除成功');
-
         return $this->success(null, '删除成功（示例）');
     }
 }

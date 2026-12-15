@@ -43,6 +43,7 @@ use zxf\Modules\Support\SafeFilesystem;
  */
 class LoggingServiceProvider extends ServiceProvider
 {
+    #[\Override]
     public function register(): void
     {
         // 与 ModulesServiceProvider 保持一致：先兜底绑定 'files'。
@@ -260,32 +261,9 @@ class LoggingServiceProvider extends ServiceProvider
             return;
         }
 
-        $config->set('logging.channels.database', self::deepMerge($package, $current));
-    }
-
-    /**
-     * 递归合并两个配置数组：$override 中的值优先，缺失的键沿用 $defaults。
-     *
-     * @param  array<string, mixed>  $defaults  默认值（包内提供）
-     * @param  array<string, mixed>  $override  覆盖值（应用提供）
-     * @return array<string, mixed>
-     */
-    protected static function deepMerge(array $defaults, array $override): array
-    {
-        foreach ($override as $key => $value) {
-            if (is_array($value)
-                && isset($defaults[$key])
-                && is_array($defaults[$key])
-                && ! array_is_list($value)
-            ) {
-                $defaults[$key] = self::deepMerge($defaults[$key], $value);
-
-                continue;
-            }
-            $defaults[$key] = $value;
-        }
-
-        return $defaults;
+        // 递归合并直接复用 Laravel 的 array_replace_recursive（不再自研 deepMerge）：
+        // 应用侧显式声明的值优先，缺失的键沿用包内默认值；$package 在前、$current 在后。
+        $config->set('logging.channels.database', array_replace_recursive($package, $current));
     }
 
     /**

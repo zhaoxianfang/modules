@@ -45,83 +45,78 @@ final class BotDetector
      */
     private const LIBRARY = [
         BotSignature::TYPE_SEARCH_ENGINE => [
-            'googlebot', 'google-inspectiontool', 'storebot-googlebot', 'adsbot-google',
-            'googleother', 'google-extended', 'bingbot', 'adidxbot', 'bingpreview',
-            'baiduspider', 'yandexbot', 'yandeximages', 'yandexmobilebot', 'duckduckbot',
-            'sogou', 'exabot', 'seznambot', 'teoma', 'ia_archiver', 'slurp', 'applebot',
-            'petalbot', 'mail.ru_bot', 'naverbot', 'seznambot', 'qwantify', 'mojeekbot',
-            'archive.org_bot', 'wayback', 'coccocbot', '360spider', 'zgrab', 'majestic12',
+            'googlebot', 'google-inspectiontool', 'storebot-googlebot', 'adsbot-google', 'googleother',
+            'google-extended', 'bingbot', 'adidxbot', 'bingpreview', 'baiduspider',
+            'yandexbot', 'yandeximages', 'yandexmobilebot', 'duckduckbot', 'sogou',
+            'exabot', 'seznambot', 'teoma', 'ia_archiver', 'slurp',
+            'applebot', 'petalbot', 'mail.ru_bot', 'naverbot', 'qwantify',
+            'mojeekbot', 'archive.org_bot', 'wayback', 'coccocbot', '360spider',
+            'zgrab', 'majestic12',
         ],
         BotSignature::TYPE_AI_CRAWLER => [
             'gptbot', 'chatgpt-user', 'oai-searchbot', 'claudebot', 'claude-web',
             'anthropic-ai', 'ccbot', 'perplexitybot', 'perplexity-user', 'bytespider',
-            'amazonbot', 'applebot-extended', 'meta-externalagent', 'meta-externalfetcher',
-            'omgili', 'omgilibot', 'diffbot', 'cohere-ai', 'youbot', 'img2dataset',
+            'amazonbot', 'applebot-extended', 'meta-externalagent', 'meta-externalfetcher', 'omgili',
+            'omgilibot', 'diffbot', 'cohere-ai', 'youbot', 'img2dataset',
             'webzio-extended', 'pinterestbot', 'kangaroo bot', 'meltwater', 'scrapybot',
             'dataforseobot', 'exabot-mix', 'vertexbot', 'google-gemini', 'mistralai',
         ],
         BotSignature::TYPE_SEO => [
-            'semrushbot', 'ahrefsbot', 'mj12bot', 'dotbot', 'rogerbot', 'screaming frog',
-            'sitebulb', 'seokicks', 'serpstatbot', 'sistrix', 'linkdexbot', 'blexbot',
-            'lumberseobot', 'adanybot', 'spbot', 'coccocbot', 'megaindex', 'turnitinbot',
-            'semrush', 'ahrefs', 'seostar', 'pinterestbot',
+            'semrushbot', 'ahrefsbot', 'mj12bot', 'dotbot', 'rogerbot',
+            'screaming frog', 'sitebulb', 'seokicks', 'serpstatbot', 'sistrix',
+            'linkdexbot', 'blexbot', 'lumberseobot', 'adanybot', 'spbot',
+            'megaindex', 'turnitinbot', 'semrush', 'ahrefs', 'seostar',
         ],
         BotSignature::TYPE_MONITOR => [
             'uptimerobot', 'pingdom', 'statuscake', 'site24x7', 'newrelicpinger',
             'hetrixtools', 'betteruptime', 'updown.io', 'freshping', 'hyperping',
-            'nodeping', 'statuscake', 'monitis', 'webmon', 'checkly', 'better uptime',
+            'nodeping', 'monitis', 'webmon', 'checkly', 'better uptime',
         ],
         BotSignature::TYPE_SOCIAL => [
-            'facebookexternalhit', 'facebookcatalog', 'twitterbot', 'linkedinbot',
-            'telegrambot', 'whatsapp', 'discordbot', 'slackbot', 'slack-imgproxy',
-            'embedly', 'pinterest', 'tumblr', 'redditbot', 'skypeuripreview',
-            'nuzzel', 'outbrain', 'vkshare', 'bitlybot', 'xing-contenttabreceiver',
-            'applebot', 'discord', 'mastodon', 'bluesky', 'threads',
+            'facebookexternalhit', 'facebookcatalog', 'twitterbot', 'linkedinbot', 'telegrambot',
+            'whatsapp', 'discordbot', 'slackbot', 'slack-imgproxy', 'embedly',
+            'pinterest', 'tumblr', 'redditbot', 'skypeuripreview', 'nuzzel',
+            'outbrain', 'vkshare', 'bitlybot', 'xing-contenttabreceiver', 'discord',
+            'mastodon', 'bluesky', 'threads',
         ],
         BotSignature::TYPE_FEED => [
             'feedfetcher', 'feedburner', 'feedly', 'netvibes', 'newsblur',
-            'feedly', 'rss', 'atom', 'bloglines', 'rssbot', 'feeder', 'newsdaemon',
+            'rss', 'atom', 'bloglines', 'rssbot', 'feeder',
+            'newsdaemon',
         ],
         BotSignature::TYPE_SECURITY_SCANNER => [
-            'sqlmap', 'nikto', 'nmap', 'masscan', 'zgrab', 'nuclei', 'wpscan',
-            'dirbuster', 'gobuster', 'ffuf', 'feroxbuster', 'dirsearch', 'wfuzz',
-            'burp', 'burpsuite', 'owasp', 'zaproxy', 'acunetix', 'nessus', 'qualys',
-            'openvas', 'w3af', 'arachni', 'metasploit', 'havij', 'netsparker',
+            'sqlmap', 'nikto', 'nmap', 'masscan', 'nuclei',
+            'wpscan', 'dirbuster', 'gobuster', 'ffuf', 'feroxbuster',
+            'dirsearch', 'wfuzz', 'burp', 'burpsuite', 'owasp',
+            'zaproxy', 'acunetix', 'nessus', 'qualys', 'openvas',
+            'w3af', 'arachni', 'metasploit', 'havij', 'netsparker',
             'detectify', 'censys', 'shodan', 'internet-measurement', 'paloalto',
-            'l9explore', 'zgrab', 'brutus', 'hydra', 'commix', 'xsser', 'wpscan',
+            'l9explore', 'brutus', 'hydra', 'commix', 'xsser',
         ],
         BotSignature::TYPE_HTTP_LIBRARY => [
-            // Python
             'python-requests', 'python-urllib', 'urllib3', 'urllib/2', 'aiohttp',
-            'httpx', 'pycurl', 'requests/', 'scrapy', 'pyspider', 'spider/',
-            // Node.js / TypeScript
-            'axios', 'node-fetch', 'undici', 'got/', 'superagent', 'request/',
-            'puppeteer', 'requestlight', 'node-superagent',
-            // Go
-            'go-http-client', 'go-resty', 'golang',
-            // Java / Kotlin / JVM
-            'java/', 'apache-httpclient', 'okhttp', 'httpclient', 'jsoup',
-            'jersey', 'retrofit', 'wercker', 'restsharp',
-            // PHP
-            'guzzle', 'guzzlehttp', 'symfony httpclient', 'zend_http_client',
-            'typhoeus', 'faraday', 'httpie', 'php-curl', 'curl/', 'libcurl',
-            'illuminate/http', 'laravel-http', 'lwp::simple', 'lwp-trivial',
-            // Ruby
-            'ruby', 'faraday-net_http', 'rest-client',
-            // .NET / C#
-            'winhttp', 'restsharp', 'httpwebrequest', 'microsoft.net',
-            // Rust / Zig / 其它
-            'reqwest', 'ureq', 'hyper/', 'dart:io', 'dart/', 'colly',
+            'httpx', 'pycurl', 'requests/', 'scrapy', 'pyspider',
+            'spider/', 'axios', 'node-fetch', 'undici', 'got/',
+            'superagent', 'request/', 'puppeteer', 'requestlight', 'node-superagent',
+            'go-http-client', 'go-resty', 'golang', 'java/', 'apache-httpclient',
+            'okhttp', 'httpclient', 'jsoup', 'jersey', 'retrofit',
+            'wercker', 'restsharp', 'guzzle', 'guzzlehttp', 'symfony httpclient',
+            'zend_http_client', 'typhoeus', 'faraday', 'httpie', 'php-curl',
+            'curl/', 'libcurl', 'illuminate/http', 'laravel-http', 'lwp::simple',
+            'lwp-trivial', 'ruby', 'faraday-net_http', 'rest-client', 'winhttp',
+            'httpwebrequest', 'microsoft.net', 'reqwest', 'ureq', 'hyper/',
+            'dart:io', 'dart/', 'colly',
         ],
         BotSignature::TYPE_HEADLESS => [
-            'headlesschrome', 'phantomjs', 'puppeteer', 'playwright', 'selenium',
-            'electron', 'webdriver', 'chromedriver', 'geckodriver', 'splash',
-            'htmlunit', 'jsdom', 'casperjs', 'slimerjs', 'nightmare', 'cypress',
+            'headlesschrome', 'phantomjs', 'playwright', 'selenium', 'electron',
+            'webdriver', 'chromedriver', 'geckodriver', 'splash', 'htmlunit',
+            'jsdom', 'casperjs', 'slimerjs', 'nightmare', 'cypress',
         ],
         BotSignature::TYPE_LIBRARY_OTHER => [
-            'wget', 'libwww-perl', 'lwp::simple', 'powershell', 'rest-client',
-            'http_get', 'http_request', 'libnet', 'fetch/', 'busybox', 'snmpget',
+            'wget', 'libwww-perl', 'powershell', 'http_get', 'http_request',
+            'libnet', 'fetch/', 'busybox', 'snmpget',
         ],
+
     ];
 
     /**

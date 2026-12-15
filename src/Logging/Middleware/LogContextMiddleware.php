@@ -78,9 +78,12 @@ class LogContextMiddleware
             LogContext::setRequest([], [], []);
         }
 
-        // 同步到 Laravel Context 门面（其他日志通道 / 处理器可共享同一上下文）
+        // 同步到 Laravel Context 门面（其他日志通道 / 处理器可共享同一上下文）。
+        // 注意：Laravel 13 的 LogManager 会给每个通道自动挂 ContextLogProcessor，
+        // 把 Context::all() 全量注入每条日志的 extra —— 因此这里必须注入【脱敏后】的副本，
+        // 否则 url/referer 中的 ?token= 等凭证会经此旁路明文进入所有通道日志。
         try {
-            Context::add('request', LogContext::getRequest());
+            Context::add('request', $this->redactContext(LogContext::getRequest()));
         } catch (Throwable) {
             // Context 门面不可用时静默跳过（不影响主流程）
         }
@@ -264,6 +267,31 @@ class LogContextMiddleware
     }
 
     /**
+     * 生成「脱敏后的上下文副本」，用于写入 Laravel Context 门面。
+     *
+     * 为什么必须单独做一份：
+     *  - LogContext 内的原始 context 供本模块内部使用（语义完整）；
+     *  - 而 Laravel 13 的 LogManager 会给每个通道自动挂 ContextLogProcessor，
+     *    把 Context::all() 全量注入每条日志的 extra —— 若把含 ?token= 的 url /
+     *    referer 原样写进 Context，凭证会经此旁路明文进入所有日志通道。
+     *
+     * 只处理「自由文本可能携带凭证」的字段（url / referer），其余字段本就已脱敏或非敏感。
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    protected function redactContext(array $context): array
+    {
+        foreach (['url', 'referer', 'body', 'content'] as $key) {
+            if (isset($context[$key]) && is_string($context[$key])) {
+                $context[$key] = $this->redactor->maskText($context[$key]);
+            }
+        }
+
+        return $context;
+    }
+
+    /**
      * 机器人 / 自动化客户端识别（可被应用层覆盖以接入自有规则）。
      */
     protected function detectBot(Request $request): BotSignature
@@ -273,36 +301,15 @@ class LogContextMiddleware
             return $cached;
         }
 
-        if (! $this->config->botEnabled) {
-            $signature = new BotSignature(false, BotSignature::TYPE_HUMAN, 0, ['bot-detection-disabled']);
-            LogContext::setBot($signature);
-
-            return $signature;
-        }
-
-        try {
-            $signature = BotDetector::detect(
-                $request->userAgent(),
-                $request->headers->all(),
-                $request->path(),
-                $this->config->botThreshold,
-            );
-        } catch (Throwable) {
-            $signature = BotSignature::human();
-        }
-
-        // 配置允许把「无 User-Agent」的请求当作普通访问（部分内部调用会刻意不带 UA）
-        if (! $this->config->botMarkUnknownUa && $signature->type === BotSignature::TYPE_NO_UA) {
-            $signature = BotSignature::human();
-        }
-
+        // 与静态入口 detectBotSignature() 共用同一实现（配置口径天然一致）
+        $signature = self::detectBotSignature($request, $this->config);
         LogContext::setBot($signature);
 
         return $signature;
     }
 
     /**
-     * 是否为爬虫 / 机器人请求（保留兼容入口，内部统一走 BotDetector）。
+     * 是否为爬虫 / 机器人请求（兼容入口，内部统一走 {@see self::detectBotSignature()}）。
      *
      * @param  Request  $request  当前请求
      */
@@ -317,19 +324,35 @@ class LogContextMiddleware
     }
 
     /**
-     * 返回完整的机器人识别结果（供应用层复用）。
+     * 返回完整的机器人识别结果（供应用层复用，遵循与中间件相同的配置口径）。
+     *
+     * 与 {@see self::detectBot()} 共用同一实现，避免「静态入口不读配置」造成
+     * 调用方与中间件得到相反判定（如已关闭检测时静态入口仍返回 isCrawler=true）。
      */
-    public static function detectBotSignature(Request $request): BotSignature
+    public static function detectBotSignature(Request $request, ?LoggingConfig $config = null): BotSignature
     {
+        $config ??= LoggingConfig::fromConfig();
+
+        if (! $config->botEnabled) {
+            return new BotSignature(false, BotSignature::TYPE_HUMAN, 0, ['bot-detection-disabled']);
+        }
+
         try {
-            return BotDetector::detect(
+            $signature = BotDetector::detect(
                 $request->userAgent(),
                 $request->headers->all(),
                 $request->path(),
+                $config->botThreshold,
             );
         } catch (Throwable) {
             return BotSignature::human();
         }
+
+        if (! $config->botMarkUnknownUa && $signature->type === BotSignature::TYPE_NO_UA) {
+            return BotSignature::human();
+        }
+
+        return $signature;
     }
 
     /**
@@ -399,6 +422,8 @@ class LogContextMiddleware
         // 其它类型（重定向、文件下载、纯文本等）不记录到 response_content，避免存储无意义的冗余内容。
         $responseContent = self::resolveResponseContent($response, $contentType, $body);
 
+        // 与请求上下文同理：该数组会被 Context 门面经 ContextLogProcessor 注入所有通道日志的 extra，
+        // 因此 headers / body / content 必须在源头脱敏（不能依赖落库侧的二次脱敏）。
         $data = [
             'code' => $code,
             'status' => $statusText,
@@ -407,13 +432,14 @@ class LogContextMiddleware
             'headers' => $this->redactor->maskHeaders(
                 ($headerBag !== null && method_exists($headerBag, 'all')) ? $headerBag->all() : []
             ),
-            'body' => $body,
-            'content' => $responseContent,
+            'body' => $body === null ? null : $this->redactor->maskText($body),
+            'content' => $responseContent === null ? null : $this->redactor->maskText($responseContent),
         ];
 
         LogContext::setResponse($data);
         try {
-            Context::add('response', $data);
+            // 同 request：注入 Context 前必须脱敏（body/content 可能含敏感键值的自由文本）
+            Context::add('response', $this->redactContext($data));
         } catch (Throwable) {
             // 忽略
         }
@@ -511,24 +537,14 @@ class LogContextMiddleware
     }
 
     /**
-     * 标准 HTTP 状态短语（避免依赖 Symfony Response 构造）。
-     *
-     * @var array<int, string>
+     * HTTP 状态短语：直接复用 Symfony Response 的完整 IANA 标准表
+     * （不另行维护一份，避免与框架重复且缺项/过期）。
      */
-    private const PHRASES = [
-        200 => 'OK', 201 => 'Created', 202 => 'Accepted', 204 => 'No Content',
-        301 => 'Moved Permanently', 302 => 'Found', 304 => 'Not Modified',
-        400 => 'Bad Request', 401 => 'Unauthorized', 403 => 'Forbidden', 404 => 'Not Found',
-        405 => 'Method Not Allowed', 408 => 'Request Timeout', 409 => 'Conflict',
-        413 => 'Payload Too Large', 415 => 'Unsupported Media Type', 418 => "I'm a teapot",
-        419 => 'Page Expired', 422 => 'Unprocessable Entity', 429 => 'Too Many Requests',
-        500 => 'Internal Server Error', 501 => 'Not Implemented', 502 => 'Bad Gateway',
-        503 => 'Service Unavailable', 504 => 'Gateway Timeout',
-    ];
-
     private static function phrase(int $code): string
     {
-        return self::PHRASES[$code] ?? 'Unknown';
+        $text = \Symfony\Component\HttpFoundation\Response::$statusTexts[$code] ?? null;
+
+        return is_string($text) && $text !== '' ? mb_substr($text, 0, 50) : 'Unknown';
     }
 
     /**

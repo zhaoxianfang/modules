@@ -456,12 +456,63 @@ class StubGenerator
             ));
         }
 
-        // 已经是绝对路径则直接返回（保持与历史行为兼容：generateFiles() 内部依赖此能力）
+        // 绝对路径：历史上 generateFiles() 需要该能力，但绝不允许「绝对路径逃出模块目录」——
+        // 调用方一旦传入 /etc/xxx 或 base_path('config/app.php') 就会静默写到模块之外。
+        // 因此绝对路径必须先归一化（解软链）确认落在模块根目录内，否则拒绝。
         if (str_starts_with($normalized, '/') || preg_match('#^[A-Za-z]:/#', $normalized) === 1) {
-            return $normalized;
+            $root = $this->canonicalizePath($this->modulePath);
+            $target = $this->canonicalizePath($normalized);
+
+            // 判定采用「规范路径包含」：归一化（解析软链）后再比较，避免
+            // macOS 的 /tmp -> /private/tmp 这类软链造成误判。
+            if ($root === null || $target === null
+                || ($target !== $root && ! str_starts_with($target, $root.'/'))) {
+                throw new \InvalidArgumentException(sprintf(
+                    '非法的目标路径 [%s]：绝对路径必须位于模块目录 [%s] 内。',
+                    $path,
+                    $this->modulePath
+                ));
+            }
+
+            return $target;
         }
 
         return rtrim($this->modulePath, '/').'/'.$normalized;
+    }
+
+    /**
+     * 将绝对路径归一化为真实路径（目标或其父目录可能尚不存在）
+     *
+     * 逐级向上寻找「最近一个存在的祖先目录」，对其做 realpath 后把剩余片段拼回。
+     * 这样即使目标文件/中间目录还没创建，也能得到解软链后的规范路径，
+     * 用于「是否在模块目录内」的包含判断（否则 macOS 的 /tmp 软链会误判为越界）。
+     */
+    private function canonicalizePath(string $path): ?string
+    {
+        $path = preg_replace('#/+#', '/', str_replace('\\', '/', $path)) ?? $path;
+
+        $real = realpath($path);
+
+        if ($real !== false) {
+            return $real;
+        }
+
+        $suffix = [];
+        $cursor = dirname($path);
+
+        while ($cursor !== '' && $cursor !== '.' && $cursor !== '/') {
+            $suffix[] = basename($path);
+            $path = $cursor;
+            $real = realpath($cursor);
+
+            if ($real !== false) {
+                return $real.'/'.implode('/', array_reverse($suffix));
+            }
+
+            $cursor = dirname($cursor);
+        }
+
+        return null;
     }
 
     /**

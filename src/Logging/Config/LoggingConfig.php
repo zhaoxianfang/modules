@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace zxf\Modules\Logging\Config;
 
-use Illuminate\Foundation\Application;
+use Illuminate\Contracts\Foundation\Application as ApplicationContract;
 
 /**
  * 数据库日志模块强类型配置对象。
@@ -139,7 +139,7 @@ final class LoggingConfig
     {
         if (! function_exists('config')
             || ! function_exists('app')
-            || ! (app() instanceof Application)
+            || ! (app() instanceof ApplicationContract)
             || ! app()->bound('config')) {
             return $default;
         }

@@ -108,7 +108,9 @@ trait MigrationPathHelper
      */
     protected function getRelativePath(string $absolutePath): string
     {
-        $basePath = base_path().DIRECTORY_SEPARATOR;
+        // 用能力感知的 basePath：不可直接用 base_path()——它内部调 app()->basePath()，
+        // 裸容器下抛「Call to undefined method Container::basePath()」。
+        $basePath = ModuleContext::basePath().DIRECTORY_SEPARATOR;
 
         if (str_starts_with($absolutePath, $basePath)) {
             return Str::after($absolutePath, $basePath);

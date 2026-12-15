@@ -24,7 +24,7 @@ class ControllerMakeCommand extends AbstractMakeCommand
                             {--type=web : 控制器类型（可自定义，如web、api、admin、mobile等）}
                             {--force : 覆盖已存在的控制器}
                             {--plain : 创建空控制器（无CRUD方法）}
-                            {--attributes : 使用 Laravel 13 属性路由/中间件风格（#[Get]/#[Post]/#[Middleware]）生成控制器}';
+                            {--attributes : 使用 Laravel 13 控制器属性风格（#[Middleware] / #[Authorize]）生成控制器}';
 
     /**
      * 命令描述

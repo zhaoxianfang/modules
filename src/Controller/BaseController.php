@@ -9,51 +9,60 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Gate;
 use zxf\Modules\Controller\Trait\ControllerTrait;
+use zxf\Modules\Support\Resolver;
 
 /**
  * 扩展基础控制器
- *  继承了此类的控制器，可以在构造函数执行之后，在被调用方法之前，执行初始化方法initialize，initialize方法支持依赖注入
+ *
+ * 生命周期（在控制器中间件管道中执行，此时 auth / session 等中间件已生效）：
+ *   构造 → before() → initialize()
+ *
+ * `initialize()` / `before()` 支持依赖注入（参数声明类名即从容器解析），
+ * 可用于「需要认证用户」的初始化，而无需写构造函数。
+ *
+ * 说明：生命周期钩子通过控制器中间件闭包触发——它在路由分发时执行，
+ * 早于控制器方法、晚于路由中间件（含 auth），保证依赖已就绪。
  */
 class BaseController extends Controller
 {
     use ControllerTrait;
 
     /**
-     * 策略判断(默认使用User模型) 例如： $this->gate::authorize('update', $photo);
-     * 设置指定模型的用户判断：$this->gate::forUser(auth('admin')->user())->authorize('update', $article);
+     * 授权门面/实例引用
+     *
+     * 约定用法：
+     *   $this->gate::authorize('update', $post);                      // 默认用户
+     *   $this->gate::forUser(auth('admin')->user())->authorize(...);  // 指定用户
+     *
+     * 默认在 initHandle() 中绑定为 Gate 门面类名（门面支持静态转发）；
+     * 子类也可在 initialize() 中替换为注入的 Gate 实例。
      */
     protected string|null|Gate|AuthGate $gate = null;
 
     /**
-     * Request 实例（在中间件闭包中赋值，确保已通过 auth 等中间件处理）
+     * 当前请求实例（由控制器中间件注入，保证 auth 等中间件已执行）
      */
     protected Request $request;
 
     public function __construct()
     {
-        // 添加一个最后执行的中间件，此时其他中间件（包括 auth）已经加载完毕
-        $this->middleware(function ($request, $next) {
-            // 在中间件管道中赋值 $this->request，此时 auth 中间件已执行
-            // 确保 $this->request->user() 能获取到已认证用户信息
+        // 最后执行的中间件：此时路由中间件（含 auth）均已跑完
+        $this->middleware(function (Request $request, \Closure $next) {
             $this->request = $request;
 
-            // 中间件基本加载完毕
             $this->initHandle($request);
-            // 在路由调用方法之前，先调用初始化方法initialize
-            // 给控制器新增 initialize 生命周期方法，可用于初始化
-            // 甚至可以代替 构造函数，实现依赖注入
-            after_class_calling($this, 'before');
-            // 添加第二个前置方法
-            after_class_calling($this, 'initialize');
+            Resolver::call($this, 'before');
+            Resolver::call($this, 'initialize');
 
             return $next($request);
         });
     }
 
-    // 初始化
+    /**
+     * 初始化句柄（子类可覆写，例如注入自定义 Gate 实例）
+     */
     protected function initHandle(Request $request): void
     {
-        // 初始化策略类
-        $this->gate = Gate::class;
+        $this->gate ??= Gate::class;
     }
 }

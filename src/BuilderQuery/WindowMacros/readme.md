@@ -643,7 +643,7 @@ $managerIds = Employee::withAllParents($employeeId, 'manager_id')->pluck('id');
 - **性能与稳定性专项（第 23–27 系列）**：基于 `study_mysql`「04-performance / 05-params-and-resource-tuning /
   07-bottlenecks-and-advanced-ops / 08-playbook」系统化新增 5 个性能/安全类标准化模块，直击系统开发常见瓶颈：
   - `IndexHintMacro`：USE/FORCE/IGNORE INDEX（MySQL 原生；PG 经 pg_hint_plan）、任意优化器提示、
-    `maxExecutionTime`（单次查询执行时限守卫）、`straightJoin`。
+    `maxExecutionTime`（单次查询执行时限守卫）、`straightJoinSelect`。
   - `QueryGuardMacro`：LIMIT 软守卫 `withLimitGuard` / 硬守卫 `requireLimit`（fail-fast 防全表失控）、
     `explain` / `explainAnalyze`（返回执行计划，慢查询定位）。
   - `TopNMacro`：`whereTopNPerGroup`——用窗口函数 `ROW_NUMBER()` 实现「每组最新/最大/前 N 条」去重，

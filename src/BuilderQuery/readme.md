@@ -1288,10 +1288,12 @@ Article::query()->searchRank(['title','body'], 'laravel')->get();
 索引提示与优化器提示抽象为语义化宏，让开发者在确认执行计划后**精确引导优化器走正确索引 / 限制执行成本**。
 
 ```php
-// 强制走复合索引，避免优化器误判（支持 USE/FORCE/IGNORE；PG 经 pg_hint_plan）
-Order::query()->useIndex(['idx_user_created'])->where('user_id', $uid)->get();
-Order::query()->forceIndex('idx_status')->where('status', 1)->get();
-Order::query()->ignoreIndex('idx_bad')->whereBetween('created_at', [$s, $e])->get();
+// 强制走复合索引，避免优化器误判（支持 FOR 作用范围；PG 经 pg_hint_plan）
+// ⚠ useIndex/forceIndex/ignoreIndex 同名原生方法自 Laravel 13 起已内置于 Query\Builder，
+//    本包不再重复定义，改用无冲突别名（简单场景直接用原生 useIndex($index) 即可）
+Order::query()->indexHint(['idx_user_created'])->where('user_id', $uid)->get();
+Order::query()->forceIndexHint('idx_status')->where('status', 1)->get();
+Order::query()->ignoreIndexHint('idx_bad')->whereBetween('created_at', [$s, $e])->get();
 
 // 注入任意 MySQL 优化器提示（包裹在 /*+ ... */ 中，幂等仅出现一次）
 Order::query()
@@ -1301,8 +1303,9 @@ Order::query()
 // 单次查询最大执行毫秒数（性能守卫，防卡死；PG 经 pg_hint_plan 的 MaxExecTime）
 Report::query()->maxExecutionTime(5000)->where(...)->get();
 
-// 强制 MySQL 按 FROM 顺序做连接（STRAIGHT_JOIN，仅 MySQL 有效）
-DB::table('orders')->straightJoin()->join('users', 'users.id', '=', 'orders.user_id')->get();
+// 给查询加 STRAIGHT_JOIN 前缀（仅 MySQL 有效）
+// ⚠ straightJoin 同名原生方法自 Laravel 13 起已内置（用于表连接语法），本包改用 straightJoinSelect()
+DB::table('orders')->straightJoinSelect()->join('users', 'users.id', '=', 'orders.user_id')->get();
 ```
 
 > **双库说明**：`USE/FORCE/IGNORE INDEX` 为 MySQL 原生语法；PostgreSQL 无标准等价语法，经

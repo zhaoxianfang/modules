@@ -1,115 +1,97 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title> {{ __( !empty($title) ? $title : 'tips') }} | {{ config('app.name','YOC') }}</title>
+    <title>{{ $title ?? __('提示') }} | {{ config('app.name', 'Laravel') }}</title>
     <style>
-        * {
+        :root {
+            --err-bg-1: #5b86e5;
+            --err-bg-2: #764ba2;
+            --err-bg-3: #4158d0;
+            --err-bg-4: #9d50bb;
+            --err-ink: #ffffff;
+            --err-card: rgba(255, 255, 255, .14);
+            --err-card-line: rgba(255, 255, 255, .24);
+        }
+
+        *,
+        *::before,
+        *::after {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
         }
 
-        body, html {
+        html,
+        body {
             height: 100%;
             width: 100%;
+        }
+
+        body {
             display: flex;
-            justify-content: center;
             align-items: center;
-            font-family: "Microsoft YaHei", Arial, sans-serif;
+            justify-content: center;
+            font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+            color: var(--err-ink);
+            background: linear-gradient(-45deg, var(--err-bg-1), var(--err-bg-2), var(--err-bg-3), var(--err-bg-4));
+            background-size: 400% 400%;
+            animation: errBgFlow 14s ease infinite;
             overflow: hidden;
         }
 
-        /* 动态流动渐变背景（高级感） */
-        body {
-            background: linear-gradient(-45deg, #5b86e5, #764ba2, #4158d0, #9d50bb);
-            background-size: 400% 400%;
-            animation: bgFlow 12s ease infinite;
-        }
-
-        /* 背景流动动画 */
-        @keyframes bgFlow {
+        @keyframes errBgFlow {
             0% { background-position: 0% 50%; }
             50% { background-position: 100% 50%; }
             100% { background-position: 0% 50%; }
         }
 
-        /* 超高级玻璃态卡片 + 呼吸阴影 */
         .message-box {
-            padding: 45px 55px;
+            position: relative;
+            min-width: min(340px, calc(100vw - 32px));
+            max-width: 560px;
+            padding: 44px 52px;
             text-align: center;
-            font-size: 26px;
+            font-size: 24px;
+            line-height: 1.5;
             font-weight: 500;
-            color: #fff;
-            background: rgba(255, 255, 255, 0.12);
+            color: var(--err-ink);
+            background: var(--err-card);
+            border: 1px solid var(--err-card-line);
+            border-radius: 20px;
             backdrop-filter: blur(20px);
             -webkit-backdrop-filter: blur(20px);
-            /*border-radius: 24px;*/
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            box-shadow:
-                    0 15px 35px rgba(0, 0, 0, 0.15),
-                    0 0 0 1px rgba(255,255,255,0.1),
-                    0 0 40px rgba(120, 119, 198, 0.3);
-            min-width: 340px;
-            position: relative;
-            animation: cardBreath 3.5s ease-in-out infinite alternate;
-            transform: translateY(0);
+            box-shadow: 0 15px 35px rgba(0, 0, 0, .18), 0 0 40px rgba(120, 119, 198, .3);
         }
 
-        /* 卡片轻微上浮呼吸 */
-        @keyframes cardBreath {
-            0% { transform: translateY(0); box-shadow: 0 15px 35px rgba(0,0,0,0.15), 0 0 40px rgba(120, 119, 198, 0.3); }
-            100% { transform: translateY(-6px); box-shadow: 0 25px 45px rgba(0,0,0,0.2), 0 0 50px rgba(120, 119, 198, 0.45); }
-        }
-
-        /* 白色文字柔和发光 */
-        .message-box span {
-            text-shadow: 0 0 10px rgba(255,255,255,0.3), 0 0 20px rgba(255,255,255,0.1);
-        }
-
-        /* 八角闪烁边框（更精致） */
-        @keyframes flash {
-            0% { opacity: 0.9; }
-            50% { opacity: 0.2; }
-            100% { opacity: 0.9; }
-        }
-
-        .rect {
-            background:
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) left top no-repeat,
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) left top no-repeat,
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) right top no-repeat,
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) right top no-repeat,
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) left bottom no-repeat,
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) left bottom no-repeat,
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) right bottom no-repeat,
-                    linear-gradient(rgba(255,255,255,0.7), rgba(255,255,255,0.7)) right bottom no-repeat;
-            background-size: 2px 24px, 24px 2px, 2px 24px, 24px 2px;
-            animation: flash 2s infinite ease-in-out;
-        }
-
-        /* 图标微动效 + 居中 */
         .message-box img {
-            filter: brightness(0) invert(1);
+            display: block;
             width: 56px;
             height: 56px;
-            margin-bottom: 20px;
-            animation: iconFloat 3s ease-in-out infinite alternate;
+            margin: 0 auto 18px;
+            filter: brightness(0) invert(1);
         }
 
-        @keyframes iconFloat {
-            0% { transform: translateY(0); }
-            100% { transform: translateY(-5px); }
+        .message-box span {
+            text-shadow: 0 0 10px rgba(255, 255, 255, .3), 0 0 20px rgba(255, 255, 255, .12);
+            word-break: break-word;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            body,
+            .message-box img {
+                animation: none;
+            }
         }
     </style>
 </head>
 <body>
-<div class="message-box rect">
-    @if(!empty($imageg))
-        <img src="{{$imageg}}" alt="Icon">
-    @endif
-    <span>{{ __( !empty($message) ? $message : 'tips') }}</span>
-</div>
+    <main class="message-box" role="alert" aria-live="assertive">
+        @if (! empty($image))
+            <img src="{{ $image }}" alt="" aria-hidden="true">
+        @endif
+        <span>{{ $message ?? __('提示') }}</span>
+    </main>
 </body>
 </html>
