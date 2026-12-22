@@ -291,7 +291,14 @@ class DatabaseLogHandler extends AbstractProcessingHandler
         // 原实现对两者各跑一遍 maskText（5 条正则）→ 白白翻倍 CPU。
         // 这里只算一次，两个列复用同一结果。
         $rawBody = $extra['response_body'] ?? '';
+        $rawContent = $extra['response_content'] ?? null;
         $maskedBody = $rawBody === '' ? '' : $redactor->maskText((string) $rawBody);
+        // content 与 body 同源时复用脱敏结果（JSON 场景），否则独立脱敏（视图名等）。
+        $maskedContent = $rawContent === null
+            ? null
+            : (((string) $rawContent === (string) $rawBody)
+                ? $maskedBody
+                : $redactor->maskText((string) $rawContent));
 
         $attributes = [
             'module_name' => self::clip($extra['module_name'] ?? null, 50),
@@ -334,9 +341,9 @@ class DatabaseLogHandler extends AbstractProcessingHandler
             // response_content 单独成列（视图名 / JSON 数据）。与 response_body 保持一致，
             // 经过脱敏处理：视图名不含敏感信息仅做格式保留；JSON 数据中的敏感键（password / token …）
             // 会被 Redactor 统一脱敏，避免泄露到 logs 表。
-            'response_content' => isset($extra['response_content'])
-                ? ($redactor->maskText((string) $extra['response_content']) ?: null)
-                : null,
+            'response_content' => ($maskedContent === null || $maskedContent === '')
+                ? null
+                : $maskedContent,
             'response_duration_ms' => $extra['response_duration_ms'] ?? null,
             'response_memory_mb' => $extra['response_memory_mb'] ?? null,
             'response_headers' => ($this->captureResponseBody

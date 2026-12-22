@@ -91,8 +91,16 @@ class LogContextMiddleware
         try {
             $response = $next($request);
         } catch (Throwable $e) {
-            // 异常路径同样要落库（5xx 请求更需要日志），且此处的落库对主流程无副作用
-            $this->finish($request, null, $e);
+            // 异常路径：此刻尚未经过异常处理器的 render()，$response 还不存在，
+            // 若在这里用 null 响应写日志，只能记下状态码/堆栈，拿不到「给用户看的异常页面」。
+            // 因此只暂存异常并原样抛出；由 RequestHandled 兜底监听在内核渲染完成后，
+            // 用最终响应（异常页面 HTML / JSON 错误体）补写完整日志。
+            //
+            // RequestHandled 是 Illuminate\Foundation\Http\Kernel::handle() 在
+            // reportException + renderException 之后必定派发的内核级事件，
+            // 其 $event->response 对异常请求而言正是用户实际看到的异常页面。
+            // 这样既不重复渲染异常（性能无损），又能把异常页面与 exception_* 详情写进同一行。
+            LogContext::setPendingException($e);
 
             throw $e;
         }
@@ -111,7 +119,8 @@ class LogContextMiddleware
      */
     public function finishForSafetyNet(Request $request, mixed $response): void
     {
-        $this->finish($request, $response, null);
+        // 把暂存的异常一并交给 finish()，使兜底路径也能把异常详情落到请求日志行。
+        $this->finish($request, $response, LogContext::pendingException());
     }
 
     /**
@@ -202,15 +211,29 @@ class LogContextMiddleware
         // 机器人 / 自动化客户端识别（含脱壳伪装与各语言 HTTP 脚本指纹）
         $bot = $this->detectBot($request);
 
-        // 仅采集请求体入参（不含 URL 查询串），并对敏感字段脱敏。
-        // 文件上传走 multipart，此时 request->request 通常为空，
-        // $_POST 为空即可避免把整个上传内容读入内存。
+        // 完整采集「请求侧数据」：查询串（GET 的主要入参）+ 请求体（表单 / JSON / 原始文本）
+        // + 上传文件元信息，并统一脱敏。三路分开记录、语义清晰，避免同名键互相覆盖。
+        // 上传文件只记录可排查的元数据（字段名 / 文件名 / 大小 / MIME），
+        // 绝不把文件内容读入内存或写进日志，兼顾「完整记录」与「低资源占用」。
         $input = [];
         $headers = [];
         if ($this->config->captureRequestBody) {
-            if (in_array($request->method(), ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
-                $input = $this->redactor->maskArray($request->request->all());
+            $query = $request->query->all();
+            $body = $this->collectRequestBody($request);
+            $files = $this->collectUploadFileMeta($request);
+
+            if ($query !== []) {
+                $input['_query'] = $query;
             }
+            // 请求体参数保持顶层，兼容既有后台对 request_input 的展示习惯
+            foreach ($body as $bodyKey => $bodyValue) {
+                $input[$bodyKey] = $bodyValue;
+            }
+            if ($files !== []) {
+                $input['_files'] = $files;
+            }
+
+            $input = $this->redactor->maskArray($input);
             $headers = $this->redactor->maskHeaders($request->headers->all());
         }
 
@@ -264,6 +287,102 @@ class LogContextMiddleware
             'request_input' => $input === [] ? null : $input,
             'request_headers' => $headers === [] ? null : $headers,
         ]];
+    }
+
+    /**
+     * 采集请求体入参，兼容三种常见载荷形态（由调用方在写方法时调用）：
+     *  1. 表单 / multipart：$request->request->all()（Symfony ParameterBag）；
+     *  2. JSON：$request->json()->all()（Laravel 会解析 php://input，request bag 为空）；
+     *  3. 其它原始载荷（text/plain、XML 等）：$request->getContent() 后按 maxBodyLength 截断。
+     *
+     * 关键点：原实现只取 $request->request->all()，导致 JSON 接口（现代 API 主流）的
+     * 整个请求体、以及 GET 的查询串都不入库 —— 与「完整记录请求数据」目标相悖。
+     * 查询串在 buildRequestContext 中单独以 _query 采集；此处专注请求体。
+     *
+     * @return array<string, mixed>
+     */
+    protected function collectRequestBody(Request $request): array
+    {
+        if (! in_array($request->method(), ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+            return [];
+        }
+
+        // 1) 表单参数（含 multipart 的非文件字段）
+        $form = $request->request->all();
+        if ($form !== []) {
+            return $form;
+        }
+
+        // 2) JSON 请求体：Laravel 的 json() 只对 application/json 解析，
+        //    对无效 JSON 返回空数组，此时再回退到原始文本，避免整段载荷丢失。
+        if ($request->isJson()) {
+            $json = $request->json()->all();
+            if (is_array($json) && $json !== []) {
+                return $json;
+            }
+        }
+
+        // 3) 原始请求体：multipart 上传的二进制载荷绝不采集（文件元信息由
+        //    collectUploadFileMeta() 单独负责），否则会把整个文件二进制写进日志、形成资源放大。
+        $contentType = strtolower((string) $request->headers->get('Content-Type'));
+        if (str_contains($contentType, 'multipart/')) {
+            return [];
+        }
+
+        // 先截断再交给上层脱敏，避免对超大载荷做无谓处理。
+        // 用 mb_strcut 按字节裁剪，防止多字节字符被从中间劈开产生非法 UTF-8。
+        $raw = $request->getContent();
+        if (! is_string($raw) || $raw === '') {
+            return [];
+        }
+
+        return ['_raw' => mb_strcut($raw, 0, max(1, $this->config->maxBodyLength), 'UTF-8')];
+    }
+
+    /**
+     * 采集上传文件的元信息（不读取文件内容）。
+     *
+     * 只记录字段名 / 客户端文件名 / 字节数 / MIME / 扩展名，足以定位「谁在何时传了什么文件」，
+     * 又绝不把文件二进制读入内存或写进日志表，满足低资源占用要求。
+     * 文件名来自客户端、可能含敏感信息或超长内容，交由上层 Redactor 统一脱敏 + 截断。
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function collectUploadFileMeta(Request $request): array
+    {
+        $out = [];
+        try {
+            $files = $request->allFiles();
+            if ($files === []) {
+                return [];
+            }
+
+            // allFiles() 对 name[] 多文件返回嵌套数组，这里递归解析到每个 UploadedFile
+            $walk = static function (mixed $node, string $field) use (&$walk, &$out): void {
+                if (is_array($node)) {
+                    foreach ($node as $key => $child) {
+                        $walk($child, $field === '' ? (string) $key : $field.'.'.$key);
+                    }
+
+                    return;
+                }
+                if (! is_object($node) || ! method_exists($node, 'getClientOriginalName')) {
+                    return;
+                }
+                $meta = [
+                    'field' => $field,
+                    'name' => $node->getClientOriginalName(),
+                    'size' => method_exists($node, 'getSize') ? $node->getSize() : null,
+                    'mime_type' => method_exists($node, 'getClientMimeType') ? $node->getClientMimeType() : null,
+                ];
+                $out[] = array_filter($meta, static fn ($v): bool => $v !== null && $v !== '');
+            };
+            $walk($files, '');
+        } catch (Throwable) {
+            // 文件元信息采集失败不影响主流程
+        }
+
+        return $out;
     }
 
     /**
@@ -424,6 +543,17 @@ class LogContextMiddleware
 
         // 与请求上下文同理：该数组会被 Context 门面经 ContextLogProcessor 注入所有通道日志的 extra，
         // 因此 headers / body / content 必须在源头脱敏（不能依赖落库侧的二次脱敏）。
+        //
+        // 性能：JSON 响应下 response_content 与 body 是同一段文本，只脱敏一次、两处复用；
+        // 省掉对同一段最长 20000 字符文本重复跑 5 条正则的开销。
+        $maskedBody = $body === null ? null : $this->redactor->maskText($body);
+        $maskedContent = null;
+        if ($responseContent !== null) {
+            $maskedContent = ($responseContent === $body)
+                ? $maskedBody
+                : $this->redactor->maskText($responseContent);
+        }
+
         $data = [
             'code' => $code,
             'status' => $statusText,
@@ -432,14 +562,16 @@ class LogContextMiddleware
             'headers' => $this->redactor->maskHeaders(
                 ($headerBag !== null && method_exists($headerBag, 'all')) ? $headerBag->all() : []
             ),
-            'body' => $body === null ? null : $this->redactor->maskText($body),
-            'content' => $responseContent === null ? null : $this->redactor->maskText($responseContent),
+            'body' => $maskedBody,
+            'content' => $maskedContent,
         ];
 
         LogContext::setResponse($data);
         try {
-            // 同 request：注入 Context 前必须脱敏（body/content 可能含敏感键值的自由文本）
-            Context::add('response', $this->redactContext($data));
+            // $data 在构造时已完成脱敏（headers/body/content），无需再经 redactContext()
+            // 重复脱敏一遍 —— 那会对已脱敏文本再跑一轮正则，纯属浪费。
+            // 这里直接注入即可，request 侧因 url/referer 为原始值才需要 redactContext()。
+            Context::add('response', $data);
         } catch (Throwable) {
             // 忽略
         }
@@ -457,7 +589,17 @@ class LogContextMiddleware
                 $data['duration_ms'],
                 $data['memory_mb']
             );
-            LogFacade::channel('database')->info($msg, [LogContext::REQUEST_LOG_FLAG => true]);
+
+            // 异常请求：把 Throwable 作为 context['exception'] 一并写入，
+            // DatabaseLogHandler::trace() 会据此提取 exception_class / exception_message /
+            // file / trace 独立列，使「异常页面响应体」与「异常详情」落在同一行请求日志，
+            // 一次检索即可完整复盘一次 5xx。非异常请求不注入，保持 context 干净。
+            $logContext = [LogContext::REQUEST_LOG_FLAG => true];
+            if ($error !== null) {
+                $logContext['exception'] = $error;
+            }
+
+            LogFacade::channel('database')->info($msg, $logContext);
         } catch (Throwable) {
             // 数据库通道未就绪时静默跳过（由 RequestHandled 兜底再试一次）
         }

@@ -879,6 +879,108 @@ check(
     'baseExtra 的 request_url 在源头脱敏（否则 stack 通道会把 ?token= 写进日志文件）'
 );
 
+// ===================== 本期增强：异常页面采集 / 完整请求数据 / 脱敏复用 =====================
+
+// 1) 异常路径：中间件捕获异常后只暂存、不立即用空响应写日志，交由 RequestHandled 兜底
+//    在异常页面渲染完成后补写（这是唯一能拿到「给用户看的异常页面」的时机）。
+check(str_contains($mwSrc, 'LogContext::setPendingException($e);'),
+    '中间件异常路径暂存异常（不提前用 null 响应写日志）');
+check(str_contains($mwSrc, 'LogContext::pendingException()'),
+    '兜底入口从 LogContext 取回暂存异常补写');
+check((bool) preg_match('/catch \(Throwable \$e\) \{[\s\S]{0,2500}?setPendingException\(\$e\);[\s\S]{0,200}?throw \$e;/', $mwSrc),
+    '异常路径 catch 中暂存后原样抛出，交由内核渲染异常页面');
+
+// 2) 请求日志行把异常挂进 context['exception']，让 trace() 提取 exception_* 独立列
+check(str_contains($mwSrc, "\$logContext['exception'] = \$error;"),
+    '异常请求把 Throwable 写入 context.exception 以填充异常详情列');
+
+// 3) LogContext 的 pendingException 按请求缓存并在 reset 时清空（Octane 常驻进程不串味）
+$someEx = new RuntimeException('pending');
+LogContext::setPendingException($someEx);
+check(LogContext::pendingException() === $someEx, 'LogContext 暂存异常可读取');
+LogContext::reset();
+check(LogContext::pendingException() === null, 'LogContext.reset 清空暂存异常（防跨请求串味）');
+
+// 4) 完整请求数据：query 参数 / JSON 请求体 / 上传文件元信息三路采集
+check(str_contains($mwSrc, "\$request->query->all()"), '采集 GET 查询串参数');
+check(str_contains($mwSrc, "protected function collectRequestBody(Request \$request): array"),
+    '存在请求体采集方法（覆盖表单/JSON/原始载荷）');
+check(str_contains($mwSrc, "\$request->json()->all()"), '采集 JSON 请求体');
+check(str_contains($mwSrc, "protected function collectUploadFileMeta(Request \$request): array"),
+    '存在上传文件元信息采集方法');
+check(str_contains($mwSrc, "getClientOriginalName()"), '记录上传文件客户端名（不含文件内容）');
+check(str_contains($mwSrc, "str_contains(\$contentType, 'multipart/')"),
+    'multipart 二进制载荷不写进 _raw（防资源放大）');
+
+// 5) 脱敏复用：JSON 响应 content 与 body 同源时只脱敏一次
+check(str_contains($handlerSrc, '(((string) $rawContent === (string) $rawBody)'),
+    '落库处理器对同源 content/body 复用脱敏结果');
+check(str_contains($mwSrc, "Context::add('response', \$data)"),
+    '中间件注入 Context 的响应数据不在源头脱敏后重复脱敏');
+
+// 6) 异常请求端到端：captureResponse 收到 Throwable 时写入 context.exception，
+//    经 buildAttributes 提取出 exception_* 列与异常页面响应体
+LogContext::reset();
+LogContext::setRequest(['method' => 'GET', 'path' => '/boom'], ['request_method' => 'GET', 'request_path' => '/boom'], []);
+LogContext::setStart(microtime(true));
+$errResp = new class
+{
+    public string $body = '<html><h1>500 Internal Server Error</h1><p>Trace:</p></html>';
+
+    public $headers;
+
+    public function __construct()
+    {
+        $this->headers = new class
+        {
+            public function get(string $k, $default = null)
+            {
+                return $k === 'content-type' ? 'text/html; charset=utf-8' : $default;
+            }
+
+            public function all(): array
+            {
+                return ['content-type' => ['text/html; charset=utf-8']];
+            }
+        };
+    }
+
+    public function getStatusCode(): int
+    {
+        return 500;
+    }
+
+    public function getReasonPhrase(): string
+    {
+        return 'Internal Server Error';
+    }
+
+    public function getContent(): string
+    {
+        return $this->body;
+    }
+};
+$ex = new RuntimeException('数据库连不上');
+$mwRef->invoke($mw, Request::create('/boom'), $errResp, $ex);
+$respCtx = LogContext::getResponse();
+check(($respCtx['code'] ?? null) === 500, '异常请求记录 500 状态码');
+check(str_contains((string) ($respCtx['body'] ?? ''), '500 Internal Server Error'),
+    '异常请求采集「给用户看的异常页面」响应体');
+LogContext::reset();
+
+// 7) 请求体采集方法行为：JSON / 表单 / 原始文本 / multipart 排除
+$colBody = new ReflectionMethod(LogContextMiddleware::class, 'collectRequestBody');
+$colBody->setAccessible(true);
+$jsonReq = Request::create('/api', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], '{"a":1,"b":2}');
+check($colBody->invoke($mw, $jsonReq) === ['a' => 1, 'b' => 2], 'collectRequestBody 解析 JSON 请求体');
+$formReq = Request::create('/form', 'POST', ['x' => '1', 'y' => '2']);
+check($colBody->invoke($mw, $formReq) === ['x' => '1', 'y' => '2'], 'collectRequestBody 解析表单请求体');
+$rawReq = Request::create('/raw', 'PUT', [], [], [], ['CONTENT_TYPE' => 'text/plain'], 'hello raw body');
+$rawOut = $colBody->invoke($mw, $rawReq);
+check(($rawOut['_raw'] ?? null) === 'hello raw body', 'collectRequestBody 采集原始文本载荷');
+$mpReq = Request::create('/up', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=x'], '--x--');
+check($colBody->invoke($mw, $mpReq) === [], 'collectRequestBody 跳过 multipart 二进制载荷');
+
 // ===================== 汇总 =====================
 echo "\n结果: {$pass} PASS / {$fail} FAIL\n";
 

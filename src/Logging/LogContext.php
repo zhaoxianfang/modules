@@ -122,6 +122,18 @@ final class LogContext
     private static ?BotSignature $bot = null;
 
     /**
+     * 当前请求中未被捕获、最终由异常处理器渲染成异常页面的异常（按请求缓存）。
+     *
+     * 用途：捕获异常后，Laravel 会调用异常处理器把异常渲染成「给用户看的异常页面 / JSON」，
+     * 而这个渲染发生在中间件之后、内核 returning 之前。骨架里的 finish() 需要拿到这个异常，
+     * 才能把 exception_class / exception_message / file / trace 一并落到请求日志行，
+     * 使「响应体=异常页面」与「异常详情」出现在同一行，便于一次检索即可复盘。
+     *
+     * 随 reset() 在每次请求开始时清空，避免 Octane / Swoole 常驻进程跨请求串味。
+     */
+    private static ?\Throwable $pendingException = null;
+
+    /**
      * 日志表存在性判定（进程级缓存，带 TTL）。
      *
      * 挂在进程级而非请求级的原因：
@@ -285,6 +297,22 @@ final class LogContext
     }
 
     /**
+     * 读取本次请求中未被捕获的异常（供请求日志行补全异常详情）。
+     */
+    public static function pendingException(): ?\Throwable
+    {
+        return self::$pendingException;
+    }
+
+    /**
+     * 缓存本次请求中未被捕获的异常（随 reset() 在每次请求开始时清空）。
+     */
+    public static function setPendingException(?\Throwable $e): void
+    {
+        self::$pendingException = $e;
+    }
+
+    /**
      * 本次请求的请求日志是否已写入。
      */
     public static function requestLogWritten(): bool
@@ -352,6 +380,7 @@ final class LogContext
         self::$startTime = 0.0;
         self::$seen = [];
         self::$bot = null;
+        self::$pendingException = null;
         self::$requestLogWritten = false;
         self::$skipped = false;
         self::$active = false;

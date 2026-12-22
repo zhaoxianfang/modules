@@ -20,6 +20,9 @@ use zxf\Modules\Logging\Handler\DatabaseLogTap;
  *      承载完整上下文 —— request_*（方法 / URL / 路径 / 路由 / 控制器 / IP / UA / Referer /
  *      会话 ID / 入参 / 请求头 / 模块 / 认证用户 / 机器人识别）与 response_*（状态码 /
  *      状态短语 / 耗时 / 峰值内存 / 响应头 / 响应体 / 视图名或 JSON 数据）。
+ *      请求侧入参覆盖 GET 查询串、表单 / JSON / 原始请求体、上传文件元信息（不含文件内容）；
+ *      异常请求由 RequestHandled 兜底在异常页面渲染完成后补写，因此「给用户看的异常页面 /
+ *      JSON 错误体」与 exception_* 详情会落在同一行，绝不遗漏 5xx 响应内容。
  *      幂等由 LogContext::claimRequestLog() 保证，配合 RequestHandled 兜底，绝不重复写两条。
  *   2. 业务日志逐条落库：请求期间 Log::info() / Log::error() / report($e) 各自写入一行，
  *      携带轻量请求上下文（方法 / URL / 路径 / IP / UA / 模块 / 用户 / 机器人）以便溯源；
@@ -61,8 +64,8 @@ return [
             'handler_with' => [
                 'model' => null,                 // 自定义日志模型（默认 zxf\Modules\Logging\Models\Log）
                 'table' => null,                 // 自定义表名（默认 logs）
-                'captureRequestBody' => true,    // 是否采集请求入参 / 请求头
-                'captureResponseBody' => true,   // 是否采集响应头 / 响应体
+                'captureRequestBody' => true,    // 是否采集请求入参（查询串/表单/JSON/原始体/文件元信息）/ 请求头
+                'captureResponseBody' => true,   // 是否采集响应头 / 响应体（含异常页面 / JSON 错误体）
             ],
             'tap' => [
                 DatabaseLogTap::class,

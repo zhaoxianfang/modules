@@ -62,7 +62,7 @@ use zxf\Modules\Logging\Support\BotSignature;
  * @property string|null $request_user_agent 客户端 User-Agent 原文
  * @property string|null $request_referer 来源页 Referer（已脱敏）
  * @property string|null $request_session_id 会话 ID（已脱敏；无会话的请求为 null）
- * @property array|null $request_input 请求体入参（已脱敏，JSON 字符串；仅请求日志行有值）
+ * @property array|null $request_input 请求入参（已脱敏，JSON 字符串；仅请求日志行有值）。结构：顶层为请求体参数（表单/JSON/原始体），_query 为 GET 查询串，_files 为上传文件元信息（字段名/文件名/大小/MIME，不含文件内容）
  * @property array|null $request_headers 请求头（Cookie / Authorization 等敏感头已脱敏，JSON 字符串；仅请求日志行有值）
  * @property int|null $user_id 已认证用户主键（未登录为 null）
  * @property string|null $user_type 已认证用户类名（未登录为 null）
@@ -72,7 +72,7 @@ use zxf\Modules\Logging\Support\BotSignature;
  * @property int|null $response_duration_ms 请求耗时（毫秒，整型列；拿不到开始时间时为 0）
  * @property float|null $response_memory_mb 本次请求的峰值内存占用（MB）
  * @property array|null $response_headers 响应头（Set-Cookie 等敏感头已脱敏，JSON 字符串；仅请求日志行有值）
- * @property string|null $response_body 响应体原始内容（仅文本类，按 max_body_length 截断；仅请求日志行有值）
+ * @property string|null $response_body 响应体原始内容（仅文本类，按 max_body_length 截断；仅请求日志行有值）。异常请求记录的是渲染后的异常页面 / JSON 错误体，配合 exception_* 列可完整复盘 5xx
  * @property string|null $exception_class 异常类名（如 RuntimeException）
  * @property string|null $exception_message 异常消息（截断至 65535 字符）
  * @property string|null $file 异常抛出位置（文件路径:行号）
