@@ -462,6 +462,14 @@ class DatabaseLogHandler extends AbstractProcessingHandler
     /**
      * 从 context.exception 提取异常信息（单独成列，便于检索）。
      *
+     * 安全要点：异常 message / trace 是高频「凭证泄露旁路」——
+     * 框架的数据库连接异常会把 DSN（含 user:password@host）写进 message，
+     * HTTP 客户端异常会把完整请求 URL（含 ?token= / ?api_key=）写进 message，
+     * ORM 异常会把绑定参数（含 password / id_card 值）写进 message，
+     * 堆栈行也会带出文件绝对路径。若这两列不经 Redactor，就等于在
+     * 「message / context / extra 全部脱敏」的严密防线旁开了一个明文后门。
+     * 故与 message 列同口径：先按列宽截断，再统一走 maskText。
+     *
      * @return array<string, string>
      */
     protected function trace(LogRecord $record): array
@@ -472,14 +480,16 @@ class DatabaseLogHandler extends AbstractProcessingHandler
 
         /** @var Throwable $e */
         $e = $record->context['exception'];
+        $redactor = $this->redactor();
 
         return [
             // class(255) / file(512) 是定宽列，同样必须截断，
             // 否则一个超长路径会让整行日志触发 "Data too long" 而永久进不了库。
             'class' => self::clip($e::class, 255),
-            'message' => mb_strcut($e->getMessage(), 0, 65535, 'UTF-8'),
+            // 先截断再脱敏：与 message 列同口径，避免对超长异常消息跑完整套正则再丢弃。
+            'message' => $redactor->maskText(mb_strcut($e->getMessage(), 0, 65535, 'UTF-8')),
             'file' => self::clip($e->getFile().':'.$e->getLine(), 512),
-            'trace' => mb_strcut($e->getTraceAsString(), 0, 60000, 'UTF-8'),
+            'trace' => $redactor->maskText(mb_strcut($e->getTraceAsString(), 0, 60000, 'UTF-8')),
         ];
     }
 

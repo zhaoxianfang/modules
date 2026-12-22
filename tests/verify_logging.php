@@ -981,6 +981,66 @@ check(($rawOut['_raw'] ?? null) === 'hello raw body', 'collectRequestBody 采集
 $mpReq = Request::create('/up', 'POST', [], [], [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=x'], '--x--');
 check($colBody->invoke($mw, $mpReq) === [], 'collectRequestBody 跳过 multipart 二进制载荷');
 
+// ===================== 本轮增强：异常详情脱敏 / +json 响应 / 请求体 / 查表优化 =====================
+
+// 1) 异常 message / trace 必须脱敏（原实现这两列裸写，是 DSN 密码 / token / SQL 参数的明文后门）
+$dsnEx = new RuntimeException(
+    'connect failed: mysql://app_user:SuperSecret123@db.internal/prod?token=ABCD1234, password=SuperSecret123'
+);
+$recEx = new LogRecord(
+    datetime: new DateTimeImmutable,
+    channel: 'database',
+    level: Level::Error,
+    message: 'boom',
+    context: ['exception' => $dsnEx],
+    extra: [],
+);
+$attrsEx = $ref->invoke($handler, $recEx);
+check(! str_contains((string) $attrsEx['exception_message'], 'SuperSecret123'), '异常 message 中数据库密码已脱敏');
+check(! str_contains((string) $attrsEx['exception_message'], 'ABCD1234'), '异常 message 中 token 参数已脱敏');
+check(str_contains((string) $attrsEx['exception_message'], 'mysql://'), '异常 message 脱敏后仍保留可排查结构');
+check((bool) preg_match('/function trace[\s\S]{0,900}?\$redactor->maskText\(mb_strcut\(\$e->getMessage\(\)/', $handlerSrc),
+    '异常 message 走 Redactor.maskText（与 message 列同口径）');
+check((bool) preg_match('/function trace[\s\S]{0,1000}?\$redactor->maskText\(mb_strcut\(\$e->getTraceAsString\(\)/', $handlerSrc),
+    '异常 trace 走 Redactor.maskText');
+check(! str_contains($r->maskText('mysql://u:p4ss@host:3306/db'), 'p4ss'),
+    'Redactor 脱敏 URI userinfo 密码（DSN 旁路）');
+check($r->maskText('redis://:pwd123@cache:6379') === 'redis://:***@cache:6379',
+    'Redactor 脱敏空用户名 DSN 密码');
+check($r->maskText('https://example.com/path:8080') === 'https://example.com/path:8080',
+    'Redactor URI 规则不误伤无 userinfo 的普通 URL');
+
+// 2) +json 结构化后缀响应体采集（RFC 6839：problem+json / vnd.api+json / atom+xml 等）
+$shouldBody = new ReflectionMethod(LogContextMiddleware::class, 'shouldCaptureBody');
+$shouldBody->setAccessible(true);
+foreach (['application/json', 'application/problem+json', 'application/vnd.api+json',
+    'application/hal+json', 'application/ld+json', 'application/xml', 'application/atom+xml'] as $ct) {
+    check($shouldBody->invoke($mw, $ct) === true, "shouldCaptureBody 采纳结构化后缀 {$ct}");
+}
+check($shouldBody->invoke($mw, 'application/octet-stream') === false, 'shouldCaptureBody 拒绝二进制类型');
+check($shouldBody->invoke($mw, 'image/png') === false, 'shouldCaptureBody 拒绝图片类型');
+check($shouldBody->invoke($mw, null) === false, 'shouldCaptureBody 拒绝 null');
+check(LogContextMiddleware::resolveResponseContent(null, 'application/problem+json', '{"type":"err"}') === '{"type":"err"}',
+    'resolveResponseContent 记录 problem+json 错误体');
+check(LogContextMiddleware::resolveResponseContent(null, 'application/vnd.api+json', '{"data":[]}') === '{"data":[]}',
+    'resolveResponseContent 记录 vnd.api+json 数据');
+
+// 3) collectRequestBody 对 +json 请求体结构化解析（不依赖 isJson()，跨版本一致）
+$problemReq = Request::create('/api', 'POST', [], [], [],
+    ['CONTENT_TYPE' => 'application/problem+json'], '{"type":"err","title":"bad request"}');
+$problemOut = $colBody->invoke($mw, $problemReq);
+check(($problemOut['type'] ?? null) === 'err' && ($problemOut['title'] ?? null) === 'bad request',
+    'collectRequestBody 解析 problem+json 请求体为结构化字段');
+
+// 4) Redactor 键名查表 O(1)：精确命中与后缀命中均正常，短键不误伤
+$redSrc = (string) file_get_contents('/Users/aha/www/modules/src/Logging/Support/Redactor.php');
+check(str_contains($redSrc, 'isset($this->normalizedKeyLookup[$normalized])'),
+    'isSensitiveKey 精确匹配改用 O(1) 查表（取代 in_array 线性扫描）');
+check(str_contains($redSrc, '$this->suffixKeys = array_values(array_filter('),
+    '后缀候选在构造期预过滤短键（运行时不再逐个判长度）');
+check($r->maskArray(['api_key' => 'K', 'user_password' => 'P', 'myid' => 'keep'])['myid'] === 'keep',
+    '查表优化后短键后缀仍不误伤（myid 保留）');
+
 // ===================== 汇总 =====================
 echo "\n结果: {$pass} PASS / {$fail} FAIL\n";
 

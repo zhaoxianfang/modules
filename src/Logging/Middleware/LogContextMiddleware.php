@@ -307,16 +307,32 @@ class LogContextMiddleware
             return [];
         }
 
+        // 统一读取一次 Content-Type（小写），后续 multipart / JSON 判定共用，避免重复访问头容器。
+        $contentType = strtolower((string) $request->headers->get('Content-Type'));
+
         // 1) 表单参数（含 multipart 的非文件字段）
         $form = $request->request->all();
         if ($form !== []) {
             return $form;
         }
 
-        // 2) JSON 请求体：Laravel 的 json() 只对 application/json 解析，
-        //    对无效 JSON 返回空数组，此时再回退到原始文本，避免整段载荷丢失。
-        if ($request->isJson()) {
+        // 2) JSON 请求体：不单纯依赖 $request->isJson()（各 Symfony 版本对 +json 结构化后缀
+        //    判定口径不一，部分版本返回 false，使整段 JSON 载荷退化成 _raw、字段结构丢失）。
+        //    以 content-type 正则为准，同时覆盖裸 application/json 与 problem+json / vnd.api+json。
+        //    json() 解析为空时手动 decode 兜底，确保「完整记录请求数据」不因版本差异打折扣。
+        if (preg_match('#application/(?:[a-z0-9][a-z0-9.\-]*\+)?json#i', $contentType) === 1) {
             $json = $request->json()->all();
+            if (! is_array($json) || $json === []) {
+                $rawForJson = $request->getContent();
+                // 载荷体积保护：超大伪 JSON 直接走下方 _raw 截断分支，
+                // 避免对攻击者可控的超大 body 再做一次 json_decode 造成内存翻倍。
+                if (is_string($rawForJson)
+                    && $rawForJson !== ''
+                    && strlen($rawForJson) <= max(1, $this->config->maxBodyLength) * 4) {
+                    $decoded = json_decode($rawForJson, true);
+                    $json = is_array($decoded) ? $decoded : [];
+                }
+            }
             if (is_array($json) && $json !== []) {
                 return $json;
             }
@@ -324,7 +340,6 @@ class LogContextMiddleware
 
         // 3) 原始请求体：multipart 上传的二进制载荷绝不采集（文件元信息由
         //    collectUploadFileMeta() 单独负责），否则会把整个文件二进制写进日志、形成资源放大。
-        $contentType = strtolower((string) $request->headers->get('Content-Type'));
         if (str_contains($contentType, 'multipart/')) {
             return [];
         }
@@ -607,6 +622,13 @@ class LogContextMiddleware
 
     /**
      * 是否值得捕获响应体（仅文本类响应，避免二进制 / 大体积）。
+     *
+     * 结构化后缀 MIME（RFC 6839）必须一并覆盖：现代 API 广泛返回
+     * application/problem+json（RFC 7807 错误体）、application/vnd.api+json（JSON:API）、
+     * application/hal+json、application/ld+json、application/atom+xml 等。
+     * 原实现只认裸 application/json / application/xml，导致这些响应体
+     * 与「给用户看的错误数据」全部丢失 —— 与「完整记录所有响应数据」的目标相悖。
+     * 用 (?:[a-z0-9][a-z0-9.\-]*\+)? 可选前缀同时兼容裸类型与 +json / +xml 后缀。
      */
     protected function shouldCaptureBody(?string $ct): bool
     {
@@ -614,7 +636,10 @@ class LogContextMiddleware
             return false;
         }
 
-        return (bool) preg_match('#(text/html|application/json|text/plain|application/xml|text/xml|text/csv)#i', $ct);
+        return (bool) preg_match(
+            '#(text/html|application/(?:[a-z0-9][a-z0-9.\-]*\+)?json|text/plain|application/(?:[a-z0-9][a-z0-9.\-]*\+)?xml|text/xml|text/csv)#i',
+            $ct
+        );
     }
 
     /**
@@ -632,8 +657,12 @@ class LogContextMiddleware
      */
     public static function resolveResponseContent($response, ?string $contentType, ?string $body): ?string
     {
-        // 1) JSON：记录 JSON 数据本身
-        if ($contentType !== null && preg_match('#application/json#i', $contentType) && $body !== null && $body !== '') {
+        // 1) JSON：记录 JSON 数据本身。
+        //    与 shouldCaptureBody() 同口径覆盖 +json 结构化后缀（problem+json / vnd.api+json 等），
+        //    否则这类响应虽采集了 body，response_content 却恒为 null，业务数据视图缺失。
+        if ($contentType !== null
+            && preg_match('#application/(?:[a-z0-9][a-z0-9.\-]*\+)?json#i', $contentType) === 1
+            && $body !== null && $body !== '') {
             return $body;
         }
 

@@ -92,6 +92,27 @@ final class Redactor implements RedactorContract
     /** 敏感键名的「归一化形式」集合（去除 - / _ 后比较，覆盖 X-Api-Key、user_password 等变体） */
     private array $normalizedKeys;
 
+    /**
+     * {@see self::$normalizedKeys} 的「键 → true」查表（构造时构建，复用至实例销毁）。
+     *
+     * 原实现每次 isSensitiveKey() 都用 in_array($normalized, $normalizedKeys, true) 做
+     * O(n) 线性扫描（n≈60）。脱敏是每条日志、每个 extra/request_input 键的必经热路径，
+     * 一条请求日志常有数十个键，线性扫描纯属白烧 CPU。改成 isset() 查表后为 O(1)。
+     *
+     * @var array<string, bool>
+     */
+    private array $normalizedKeyLookup = [];
+
+    /**
+     * 参与「后缀匹配」的归一化键（长度 ≥3 的子集，构造时预过滤）。
+     *
+     * 原实现在每次后缀遍历里都判断 strlen($sensitive) < 3 才跳过短键（id/ip 等误伤防护），
+     * 该判断是常量条件，提前到构造期做一次、运行时只遍历有效候选即可。
+     *
+     * @var list<string>
+     */
+    private array $suffixKeys = [];
+
     /** 预编译的自由文本脱敏正则：双引号 / 单引号 / 无引号 key=value */
     private string $doublePattern;
 
@@ -103,6 +124,16 @@ final class Redactor implements RedactorContract
     private string $jwtPattern;
 
     private string $authTokenPattern;
+
+    /**
+     * URI userinfo 凭证正则：scheme://user:password@host 中的 :password@ 段。
+     *
+     * 数据库连接串（mysql://u:p@host/db）、Redis/AMQP DSN、带 Basic 凭证的 URL
+     * 都把密码放在这里。key=value 规则无法覆盖（冒号前是用户名而非敏感键名），
+     * 导致异常消息里的 DSN 密码明文入库 —— 这是「异常详情脱敏」必须补上的一环。
+     * 只匹配 scheme:// 之后的 userinfo，不影响 URL 路径中的普通冒号。
+     */
+    private string $uriCredentialsPattern;
 
     /** 单字段最大长度（字符），超出截断，防止超长数据导致落库异常 / 资源浪费 */
     private int $maxFieldLength;
@@ -148,6 +179,12 @@ final class Redactor implements RedactorContract
             $normalized[self::normalizeKey($key)] = true;
         }
         $this->normalizedKeys = array_keys($normalized);
+        // O(1) 精确匹配查表 + 构造期预过滤的短键后缀候选（运行时只遍历长度 ≥3 的键）。
+        $this->normalizedKeyLookup = $normalized;
+        $this->suffixKeys = array_values(array_filter(
+            $this->normalizedKeys,
+            static fn (string $k): bool => strlen($k) >= 3
+        ));
 
         $this->maxFieldLength = max(0, $maxFieldLength);
 
@@ -197,6 +234,9 @@ final class Redactor implements RedactorContract
         $this->jwtPattern = '/\beyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*/';
         // 5) Authorization: Bearer / Basic / Token xxx
         $this->authTokenPattern = '/\b(Bearer|Basic|Token|Digest|ApiKey)\s+([A-Za-z0-9\-._~+\/=]{8,})/i';
+        // 6) URI userinfo：scheme://user:password@ → 保留 : 与 @，只打码密码段。
+        //    用户名部分限制为常见凭证字符集，避免误伤 URL 路径里的 user:pass@ 文本。
+        $this->uriCredentialsPattern = '#([a-z][a-z0-9+.\-]*://[^\s/:@]*:)([^\s/@]{1,})(@)#i';
     }
 
     /**
@@ -219,11 +259,14 @@ final class Redactor implements RedactorContract
         $this->keys = [];
         $this->headerKeys = [];
         $this->normalizedKeys = [];
+        $this->normalizedKeyLookup = [];
+        $this->suffixKeys = [];
         $this->doublePattern = '';
         $this->singlePattern = '';
         $this->bareKeyValuePattern = '';
         $this->jwtPattern = '';
         $this->authTokenPattern = '';
+        $this->uriCredentialsPattern = '';
         $this->maxFieldLength = 0;
     }
 
@@ -310,6 +353,9 @@ final class Redactor implements RedactorContract
         // 也保证 Authorization: Bearer <jwt> 整体被正确识别而不是被拆成两段。
         $text = (string) preg_replace($this->jwtPattern, self::MASK, $text);
         $text = (string) preg_replace($this->authTokenPattern, '$1 '.self::MASK, $text);
+        // URI userinfo 密码（mysql://u:p@host）在 bareKeyValue 之前处理，
+        // 使 DSN 里的 password 不被裸规则拆开、且密码段整体打码。
+        $text = (string) preg_replace($this->uriCredentialsPattern, '$1'.self::MASK.'$3', $text);
         $text = (string) preg_replace($this->bareKeyValuePattern, '$1$2$3'.self::MASK, $text);
         $text = (string) preg_replace($this->doublePattern, '$1'.self::MASK.'$3', $text);
         $text = (string) preg_replace($this->singlePattern, '$1'.self::MASK.'$3', $text);
@@ -459,15 +505,14 @@ final class Redactor implements RedactorContract
             return false;
         }
 
-        if (in_array($normalized, $this->normalizedKeys, true)) {
+        // O(1) 精确匹配：isset 查表取代原 O(n) 的 in_array 线性扫描。
+        if (isset($this->normalizedKeyLookup[$normalized])) {
             return true;
         }
 
-        foreach ($this->normalizedKeys as $sensitive) {
-            // 至少 3 个字符才做后缀匹配，避免 "id"/"ip" 之类过短键造成大面积误伤
-            if (strlen($sensitive) < 3) {
-                continue;
-            }
+        // 后缀匹配覆盖 user_password / myApiKey 等变体。
+        // 候选已在构造期预过滤（长度 ≥3，避免 id/ip 误伤），运行时不再逐个判长度。
+        foreach ($this->suffixKeys as $sensitive) {
             if (str_ends_with($normalized, $sensitive)) {
                 return true;
             }
